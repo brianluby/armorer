@@ -13,25 +13,28 @@ attestations, Apple signing, release publication or SLSA Build L2.
 ## Authority and source evidence
 
 `armorer catalog` authenticates the embedded exact tool-catalog bytes before
-parsing them and reports the current `bootstrap-v2` authority. The expected SHA-256 and workflow repository/full commit live in
+parsing them and reports the current default `bootstrap-v2` authority. The expected SHA-256 and workflow repository/full commit live in
 reviewed CLI source; they are never accepted from a consuming lock, downloaded
 inventory, schema, API response or caller-supplied expected hash. A modified or
 reformatted catalog fails authentication even if its JSON schema is valid.
 The operator must already trust the CLI source/distribution. This is trust in
 membership in that reviewed source, not Sigstore verification of the CLI or tools.
 
-The production registry has one entry: `bootstrap-v2`, the default for new
-bootstrap, pinning workflows main
-`e5e9c0d31baff87e357046d81068b646a39a9f23`. Its tool catalog was read from the
-authenticated GitHub HTTPS API at the predecessor commit
-`772ca83e386c883c88cc3b936d69f8cb3216c91e`, compared byte-for-byte with its clean
-checkout and checked against Git blob `6f001a407768dcd716324624faff60a1633362f6`.
+The production registry has two entries. `bootstrap-v2` remains the default for
+new bootstrap, pinning workflows main
+`e5e9c0d31baff87e357046d81068b646a39a9f23`. `bootstrap-v3` is the reviewed successor
+selectable for upgrades, pinning the reviewed secret-scan hardening commit
+`14ef592c80382268778389ae49b8f5b332e5c36a`, the merged armorer-workflows PR #27 commit.
+Its tool catalog was read from the authenticated GitHub HTTPS API at the
+predecessor commit `772ca83e386c883c88cc3b936d69f8cb3216c91e`, compared
+byte-for-byte with its clean checkout and checked against Git blob
+`6f001a407768dcd716324624faff60a1633362f6`.
 The `bootstrap-v1` predecessor was removed from production builds before 0.1.0
 (ADR 0012); it survives only behind the `test-predecessor` feature for
 catalog-to-catalog migration tests. `pins/tools.json` is byte-identical
-at both commits (and at `b94969c`), and the bootstrap callers rust-ci.yml /
-rust-build.yml are unchanged between them, so v2 inherits the PR #23 download
-hardening. The entry authenticates the embedded tool-catalog
+at every listed commit (blob `6f001a407768dcd716324624faff60a1633362f6`), and the
+bootstrap callers rust-ci.yml / rust-build.yml are unchanged between them, so
+each successor inherits earlier hardening. Every entry authenticates the embedded tool-catalog
 SHA-256 `e21e6cbd2cdd1125dbb9817116b1f46d043807b4d92128abc9dc07256dbb4b13`
 (5,970 bytes); only the workflow pin moves. The
 [source/asset receipt](../catalogs/bootstrap-tools-v1-source.json) retains all 18
@@ -42,11 +45,12 @@ The accepted workflow installer rehashes actual downloaded bytes before
 extraction/execution. No upstream download is initiated by `catalog` or rendering.
 
 Review freshness: `CATALOG_REVIEWED_ON` in `src/catalog.rs` records the UTC date the
-bootstrap-v2 pins were last reviewed (2026-10-02, from the source receipt's `verified_on`),
-and `REVIEW_WINDOW_DAYS` is 180. Once the catalog is older than the window, `catalog`,
-`check` and `bootstrap check` warn on stderr and `bootstrap check --release-ready` reports
-the `catalog-review-stale` blocker. Updating the catalog requires updating the date in the
-same reviewed change. The date never enters a plan, lock or digest.
+compiled catalog pins were last reviewed (2026-12-25; the source tool-asset receipt
+records 2026-10-02), and `REVIEW_WINDOW_DAYS` is 180. Once the catalog is older than
+the window, `catalog`, `check` and `bootstrap check` warn on stderr and
+`bootstrap check --release-ready` reports the `catalog-review-stale` blocker.
+Updating the catalog requires updating the date in the same reviewed change. The
+date never enters a plan, lock or digest.
 
 Stable IDs have immutable meanings: a future source update retains these entries
 and adds a separately reviewed successor rather than moving an ID. Unknown IDs

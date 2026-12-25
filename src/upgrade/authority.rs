@@ -50,9 +50,10 @@ pub fn select(id: &str) -> Result<Authority> {
         #[cfg(feature = "test-predecessor")]
         "bootstrap-v1" => 1,
         "bootstrap-v2" => 2,
+        "bootstrap-v3" => 3,
         // Test-only wider file set (ADR 0013); production builds cannot select it.
         #[cfg(feature = "test-predecessor")]
-        "bootstrap-test-wide" => 3,
+        "bootstrap-test-wide" => 4,
         _ => {
             return Err(Error::Transaction(
                 "unknown upgrade catalog; no moving pin or fallback is supported",
@@ -126,21 +127,28 @@ mod tests {
         let v2 = select("bootstrap-v2").unwrap();
         assert_eq!(v2.revision, 2);
         assert_eq!(v2.workflow_commit, catalog::WORKFLOW_COMMIT_V2);
-        // The successor reuses the byte-identical tool catalog; only the workflow pin moves.
+        // Successors reuse the byte-identical tool catalog; only the workflow pin moves.
         assert_eq!(v2.tools_sha256, catalog::TOOLS_SHA256);
         assert_eq!(v2.workflow_repository, catalog::WORKFLOW_REPOSITORY);
         assert_eq!(v2.runtime_version, v1.runtime_version);
+        let v3 = select("bootstrap-v3").unwrap();
+        assert_eq!(v3.revision, 3);
+        assert_eq!(v3.workflow_commit, catalog::WORKFLOW_COMMIT_V3);
+        assert_eq!(v3.tools_sha256, catalog::TOOLS_SHA256);
+        assert_eq!(v3.workflow_repository, catalog::WORKFLOW_REPOSITORY);
+        assert_eq!(v3.runtime_version, v1.runtime_version);
         let wide = select("bootstrap-test-wide").unwrap();
-        assert_eq!(wide.revision, 3);
+        assert_eq!(wide.revision, 4);
         assert_eq!(wide.workflow_commit, catalog::WORKFLOW_COMMIT_TEST_WIDE);
         for id in [
             "main",
             "v1",
             "v2",
             "bootstrap-v0",
-            "bootstrap-v3",
+            "bootstrap-v4",
             catalog::WORKFLOW_COMMIT,
             catalog::WORKFLOW_COMMIT_V2,
+            catalog::WORKFLOW_COMMIT_V3,
             "caller-root",
         ] {
             assert!(select(id).is_err());
