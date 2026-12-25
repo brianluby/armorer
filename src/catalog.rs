@@ -23,6 +23,12 @@ pub const WORKFLOW_COMMIT: &str = "772ca83e386c883c88cc3b936d69f8cb3216c91e";
 /// rust-ci.yml/rust-build.yml are unchanged between them, so v2 inherits the PR #23
 /// hardening. Both entries authenticate the same embedded digest; only the workflow pin moves.
 pub const WORKFLOW_COMMIT_V2: &str = "e5e9c0d31baff87e357046d81068b646a39a9f23";
+/// Accepted workflows head pinned by the separately reviewed bootstrap-v3 successor.
+/// Settled at workflows PR #27 head `519af57c270e37cae37d543f3117baaba3793ef3`:
+/// `pins/tools.json` is byte-identical to bootstrap-v2 and the bootstrap callers are
+/// unchanged; this slice adds verified checksum-metadata classification to the fixed
+/// secret-scan gate. All catalogs authenticate the same embedded tool digest.
+pub const WORKFLOW_COMMIT_V3: &str = "519af57c270e37cae37d543f3117baaba3793ef3";
 /// Runtime contract frozen by the reviewed bootstrap catalogs and recorded in every
 /// lock they render. Patch releases keep this value, so a catalog id renders the
 /// same lock bytes across a patch line; see `crate::runtime`.
@@ -33,7 +39,7 @@ const TOOLS: &[u8] = include_bytes!("../catalogs/bootstrap-tools-v1.json");
 /// receipt `catalogs/bootstrap-tools-v1-source.json` (`verified_on`), restated in
 /// `docs/bootstrap-catalog.md`; it equals the author date of the last commit that changed
 /// the catalog JSON. Update it in the same reviewed change as any catalog update.
-pub const CATALOG_REVIEWED_ON: &str = "2026-10-02";
+pub const CATALOG_REVIEWED_ON: &str = "2026-12-25";
 /// Days after `CATALOG_REVIEWED_ON` before the pins are reported stale.
 pub const REVIEW_WINDOW_DAYS: u64 = 180;
 
@@ -178,12 +184,19 @@ pub fn reviewed_v2() -> Result<AuthenticatedCatalog> {
     reviewed_for("bootstrap-v2")
 }
 
-/// Every compiled catalog id. Production builds compile only `bootstrap-v2`; the
+/// Load the reviewed bootstrap-v3 successor: same authenticated tool bytes, accepted workflows head.
+pub fn reviewed_v3() -> Result<AuthenticatedCatalog> {
+    reviewed_for("bootstrap-v3")
+}
+
+/// Every compiled catalog id. Production builds compile `bootstrap-v2` (default
+/// new-bootstrap authority) and `bootstrap-v3` (selectable upgrade authority); the
 /// test-only entries exist solely behind the `test-predecessor` feature.
 const COMPILED: &[&str] = &[
     #[cfg(feature = "test-predecessor")]
     "bootstrap-v1",
     "bootstrap-v2",
+    "bootstrap-v3",
     #[cfg(feature = "test-predecessor")]
     "bootstrap-test-wide",
 ];
@@ -194,6 +207,7 @@ fn registry(id: &str) -> Option<(&'static str, &'static [ManagedFile])> {
         #[cfg(feature = "test-predecessor")]
         "bootstrap-v1" => Some((WORKFLOW_COMMIT, BOOTSTRAP_FILES)),
         "bootstrap-v2" => Some((WORKFLOW_COMMIT_V2, BOOTSTRAP_FILES)),
+        "bootstrap-v3" => Some((WORKFLOW_COMMIT_V3, BOOTSTRAP_FILES)),
         #[cfg(feature = "test-predecessor")]
         "bootstrap-test-wide" => Some((WORKFLOW_COMMIT_TEST_WIDE, TEST_WIDE_FILES)),
         _ => None,
@@ -767,6 +781,20 @@ mod tests {
             "24ef3b9d3edbd850aa386cb0a98e10450b0030991a4537cb359f54d49dbbb33a",
         ),
     ];
+    const V3_GOLDENS: &[(&str, &str)] = &[
+        (
+            ".github/workflows/armorer-build.yml",
+            "3a85b1f228a6ca1cb1418ba87e659a1a2f41e216af3d946669fcd871e9670db0",
+        ),
+        (
+            ".github/workflows/armorer-ci.yml",
+            "c4beab799bdac873f242b558729a398860f214748cde65d7d8540119f0a81cf5",
+        ),
+        (
+            "rust-toolchain.toml",
+            "24ef3b9d3edbd850aa386cb0a98e10450b0030991a4537cb359f54d49dbbb33a",
+        ),
+    ];
     const V1_GOLDENS: &[(&str, &str)] = &[
         (
             ".github/workflows/armorer-build.yml",
@@ -790,6 +818,7 @@ mod tests {
         for (catalog, goldens) in [
             (reviewed().unwrap(), V1_GOLDENS),
             (reviewed_v2().unwrap(), V2_GOLDENS),
+            (reviewed_v3().unwrap(), V3_GOLDENS),
         ] {
             let mut files = catalog.caller_workflows();
             let all = catalog
@@ -853,17 +882,26 @@ mod tests {
             WORKFLOW_COMMIT_V2,
             "e5e9c0d31baff87e357046d81068b646a39a9f23"
         );
+        assert_eq!(
+            WORKFLOW_COMMIT_V3,
+            "519af57c270e37cae37d543f3117baaba3793ef3"
+        );
         assert_eq!(digest(TOOLS), TOOLS_SHA256);
         let v1 = reviewed().unwrap();
         let v2 = reviewed_v2().unwrap();
+        let v3 = reviewed_v3().unwrap();
         assert_eq!(v1.workflow().commit, WORKFLOW_COMMIT);
         assert_eq!(v2.workflow().commit, WORKFLOW_COMMIT_V2);
+        assert_eq!(v3.workflow().commit, WORKFLOW_COMMIT_V3);
         assert_eq!(v1.tools_sha256, TOOLS_SHA256);
         assert_eq!(v2.tools_sha256, TOOLS_SHA256);
+        assert_eq!(v3.tools_sha256, TOOLS_SHA256);
         assert_eq!(v2.workflow().repository, WORKFLOW_REPOSITORY);
+        assert_eq!(v3.workflow().repository, WORKFLOW_REPOSITORY);
         // Registry ids map back to their compiled pins; unknown commits have no authority.
         assert_eq!(id_for_commit(WORKFLOW_COMMIT), Some("bootstrap-v1"));
         assert_eq!(id_for_commit(WORKFLOW_COMMIT_V2), Some("bootstrap-v2"));
+        assert_eq!(id_for_commit(WORKFLOW_COMMIT_V3), Some("bootstrap-v3"));
         assert_eq!(
             id_for_commit(WORKFLOW_COMMIT_TEST_WIDE),
             Some("bootstrap-test-wide")
@@ -929,7 +967,7 @@ mod tests {
                 assert!(all_managed_paths().contains(path), "{id}: {path}");
             }
         }
-        assert!(reviewed_for("bootstrap-v3").is_err());
+        assert!(reviewed_for("bootstrap-v4").is_err());
     }
 
     /// Only an optional entry whose switch is off is releasable; the result is sorted and
@@ -1161,7 +1199,11 @@ mod tests {
     #[test]
     fn optional_templates_render_their_golden_bytes() {
         let on = all_on();
-        for catalog in [reviewed().unwrap(), reviewed_v2().unwrap()] {
+        for catalog in [
+            reviewed().unwrap(),
+            reviewed_v2().unwrap(),
+            reviewed_v3().unwrap(),
+        ] {
             let files = catalog
                 .bootstrap_files(
                     &"a".repeat(64),

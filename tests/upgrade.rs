@@ -1090,7 +1090,7 @@ fn cross_revision_upgrade_v1_to_v2_succeeds_and_unknown_or_downgrade_ids_are_rej
     install_v1_bootstrap(root.path());
     let policy = root.path().join(POLICY);
     // Unknown ids never fall back, even with an explicit downgrade flag.
-    for id in ["bootstrap-v0", "bootstrap-v3", "main", ""] {
+    for id in ["bootstrap-v0", "bootstrap-v4", "main", ""] {
         assert!(upgrade::inspect(root.path(), &policy, id, &[], false).is_err());
         assert!(upgrade::inspect(root.path(), &policy, id, &[], true).is_err());
     }
@@ -1131,6 +1131,65 @@ fn cross_revision_upgrade_v1_to_v2_succeeds_and_unknown_or_downgrade_ids_are_rej
     assert!(upgrade::inspect(root.path(), &policy, "bootstrap-v1", &[], false).is_err());
     let down = upgrade::inspect(root.path(), &policy, "bootstrap-v1", &[], true).unwrap();
     assert_eq!(down.direction, "downgrade");
+}
+
+/// A bootstrap-v2 consumer upgrades to the reviewed v3 successor by moving the workflow pin.
+#[test]
+fn upgrade_v2_bootstrap_to_v3_moves_only_the_workflow_pin() {
+    let root = fixture("library");
+    let policy = root.path().join(POLICY);
+    bootstrap(root.path());
+    let before = snapshot(root.path());
+    let plan = upgrade::inspect(root.path(), &policy, "bootstrap-v3", &[], false).unwrap();
+    assert_eq!(snapshot(root.path()), before);
+    assert_eq!(plan.source_catalog.as_ref().unwrap().id, "bootstrap-v2");
+    assert_eq!(plan.target_catalog.id, "bootstrap-v3");
+    assert_eq!(plan.target_catalog.revision, 3);
+    assert_eq!(
+        plan.target_catalog.workflow_commit,
+        armorer::catalog::WORKFLOW_COMMIT_V3
+    );
+    assert_eq!(plan.direction, "upgrade");
+    assert_eq!(change(&plan, "armorer.lock").decision, Decision::Update);
+    for path in [
+        ".github/workflows/armorer-ci.yml",
+        ".github/workflows/armorer-build.yml",
+    ] {
+        assert_eq!(change(&plan, path).decision, Decision::Update);
+    }
+    upgrade::apply(root.path(), &plan, &plan.plan_sha256).unwrap();
+    let state: serde_json::Value = serde_json::from_slice(
+        &fs::read(root.path().join(".armorer/upgrade-state-v1.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(state["authority"]["id"], "bootstrap-v3");
+    assert_eq!(
+        state["authority"]["workflow_commit"],
+        armorer::catalog::WORKFLOW_COMMIT_V3
+    );
+    assert!(
+        fs::read_to_string(root.path().join("armorer.lock"))
+            .unwrap()
+            .contains(armorer::catalog::WORKFLOW_COMMIT_V3)
+    );
+    for path in [
+        ".github/workflows/armorer-ci.yml",
+        ".github/workflows/armorer-build.yml",
+    ] {
+        assert!(
+            fs::read_to_string(root.path().join(path))
+                .unwrap()
+                .contains(&format!("@{}", armorer::catalog::WORKFLOW_COMMIT_V3))
+        );
+    }
+    let refresh = upgrade::inspect(root.path(), &policy, "bootstrap-v3", &[], false).unwrap();
+    assert_eq!(refresh.direction, "refresh");
+    assert!(
+        refresh
+            .changes
+            .iter()
+            .all(|c| c.decision == Decision::Unchanged)
+    );
 }
 
 /// Every persisted ownership format follows the patch-line rule: the running

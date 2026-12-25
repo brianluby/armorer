@@ -1,7 +1,7 @@
 use armorer::{
     catalog::{
-        WORKFLOW_COMMIT, WORKFLOW_COMMIT_V2, WORKFLOW_REPOSITORY, authenticate, reviewed,
-        reviewed_v2,
+        WORKFLOW_COMMIT, WORKFLOW_COMMIT_V2, WORKFLOW_COMMIT_V3, WORKFLOW_REPOSITORY, authenticate,
+        reviewed, reviewed_v2, reviewed_v3,
     },
     config::{TARGETS, load_config, load_lock},
 };
@@ -104,6 +104,7 @@ fn caller_workflows_have_only_reviewed_full_pins_and_read_permissions() {
     for (catalog, commit) in [
         (reviewed().unwrap(), WORKFLOW_COMMIT),
         (reviewed_v2().unwrap(), WORKFLOW_COMMIT_V2),
+        (reviewed_v3().unwrap(), WORKFLOW_COMMIT_V3),
     ] {
         let callers = catalog.caller_workflows();
         for value in callers.values() {

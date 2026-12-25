@@ -188,7 +188,7 @@ fn upgrade_v2_to_wide_creates_the_sixth_file_and_replays_unchanged() {
     assert_eq!(p.direction, "upgrade");
     assert_eq!(p.source_catalog.as_ref().unwrap().id, "bootstrap-v2");
     assert_eq!(p.target_catalog.id, WIDE);
-    assert_eq!(p.target_catalog.revision, 3);
+    assert_eq!(p.target_catalog.revision, 4);
     assert_eq!(p.changes.len(), 6);
     assert_eq!(
         paths(p.changes.iter().map(|c| c.path.clone())),
