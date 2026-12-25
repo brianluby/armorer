@@ -22,7 +22,7 @@ The catalog ID is mandatory. Two production entries are compiled: `bootstrap-v2`
 `e5e9c0d31baff87e357046d81068b646a39a9f23` in repository
 `brianluby/armorer-workflows`, and `bootstrap-v3` (revision 3, reviewed upgrade
 successor) pins the secret-scan hardening commit
-`6d13d2e7dc5bb34d81ac5801a1d790f7c588d99f`. Both authenticate the same
+`5fdb252942296edb6e741e1b5212d47b50dd2f76`. Both authenticate the same
 independently compiled tool-catalog SHA-256
 `e21e6cbd2cdd1125dbb9817116b1f46d043807b4d92128abc9dc07256dbb4b13`. The
 `bootstrap-v1` predecessor (workflow commit
