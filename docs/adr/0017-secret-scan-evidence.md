@@ -1,11 +1,12 @@
 # ADR 0017: require independent evidence for secret-scan classification
 
-Status: retain checksum-only enforcement. No scanner exception authority,
-review policy, individual exemption or successor catalog is authorized.
+Status: owner approved implementation of a gated registry and synthetic tests.
+Production remains checksum-only. No reviewer, individual finding, protection
+change, activation or successor catalog is authorized by this decision.
 
 ## Decision and threat model
 
-A positive scanner result is blocking unless the trusted runtime independently
+In production a scanner finding blocks unless the trusted runtime independently
 recomputes the reported value as the SHA-256 of an unambiguous repository
 file. This establishes a byte relationship, not the origin or safety of the
 file. Require the exact value, a single detection and occurrence on the line,
@@ -34,7 +35,7 @@ trusted runtime or runner is outside the classifier's protection.
 | Approach | Benefit | Limit and cost |
 | --- | --- | --- |
 | Recompute locally (selected) | Reproducible across consumers; no review data to distribute or revoke. Changed bytes invalidate the proof. | Conservative false positives. New canonical formats need independently specified and reviewed verifiers. |
-| Embed a reviewed registry in the runtime (not authorized) | Offline, exact, auditable records could cover otherwise unverifiable cases. | Central review and pin upgrades for every change and renewal. Old pins replay withdrawn decisions. A signed manifest adds key operations but does not establish freshness. |
+| Embed a reviewed registry in the runtime (gated) | Offline, exact, auditable records could cover otherwise unverifiable cases. | Central review and pin upgrades for every change and renewal. Old pins replay withdrawn decisions. A signed manifest adds key operations but does not establish freshness. |
 | Require manual review while blocking (selected) | A reviewer can investigate context without making a PR its own authority. | Review work scales with findings. A comment or dismissal cannot turn the gate green. |
 | Correct the consumer | Fix a real leak or incorrect metadata at its source. No new trust or upgrade required. | Do not rewrite valid historical evidence, frozen fixtures or generated contracts to change scanner output. |
 
@@ -45,11 +46,18 @@ provenance, not another digest in the same PR. Do not fetch it or require its
 inclusion. A synthetic identifier has no inherent proof. None of these three
 classes qualifies by shape, location, field name or file extension.
 
-## If the owner reopens the decision
+## Trusted registry, inactive in production
 
-This is a review checklist, **not** a supported record format. First establish
-an independently enforced current workflow revision and an upstream authority
-with verifiable reviewer identity. Require separate review of each confirmed
+The workflow runtime pins the exact empty v1 registry and has no reviewer
+roster. Missing or substituted data fails even on a clean scan. Synthetic tests
+exercise matching; production cannot opt in. No source file, environment
+variable or CLI option can promote a record. An unavailable checksum is not
+the same as a mismatch, ambiguous lookup or failed read: never override the
+latter three. A reviewed classification is not an independent recomputation.
+
+Before activation the owner must designate a security roster by stable provider
+IDs, enforce independent upstream review without bypass and establish a separate
+promotion authority. Require separate review of each confirmed
 non-secret, outside the consumer PR. Bind a versioned record to provider owner
 and repository IDs and full name, normalized exact path, tool version, rule,
 whole-file bytes and unique field and occurrence, with rationale, evidence,
@@ -61,21 +69,33 @@ file, rule or repository as a unit.
 A digest can bind public high-entropy metadata. Do not publish a fingerprint
 of a possible credential: even a contextual hash can support offline guessing
 when the rest is known. Establish non-secret status first or leave it blocked.
-Do not persist raw matches. Decide a maximum lifetime before rollout; the
-90-day advisory limit is a comparison, not scanner policy. Require fresh review
-on renewal. Reject missing or unverifiable authority, unknown formats or rules,
+Do not persist raw matches. Use the trusted UTC day and at most 90 days from
+adjudication, with an exclusive expiry. Require fresh review on renewal.
+Reject missing or unverifiable authority, unknown formats or rules,
 malformed dates, duplicate, conflicting, stale, unused or expired records.
 Report review outcomes separately from verified metadata and scanner errors.
-Revoke by removing the decision **and** disallowing the old runtime outside
-consumer control. An offline snapshot cannot observe later revocation.
+
+An adjudication precedes and is distinct from the review of the registry
+change. Neither an evidence digest nor a reviewer ID proves that review.
+Authenticate both decisions at promotion, re-review any intervening change
+and bind authorization to the final immutable workflow commit externally.
+The consumer administrator must require an independent gate that verifies
+the exact current call chain, repository, scanned tree, event, run, attempt
+and successful result at merge, including current expiry and revocation.
+Reject skipped, stale or substituted results. Prove effective protections
+before promotion. Revoke by disallowing old revisions first, then retiring
+the record upstream. An offline snapshot cannot observe later revocation.
 
 ## Adoption and reversal
 
 No consumer file or schema changes. Preserve `bootstrap-v2` and `bootstrap-v3`.
 New runtime behavior requires a reviewed workflows merge and a separate
 [authenticated catalog successor](../bootstrap-catalog.md). Check the builder's
-nested CI pin separately: moving the outer pin does not update it. Do not
-infer a pass for independent policy observations, builds or release provenance.
+nested CI pin separately: moving the outer pin does not update it. Merge
+scanner revision A first; a subsequent builder revision B pins A and retains
+the identical scanner and registry. Catalog B needs separate authorization
+of direct CI at B and nested CI at A through B. Revoke both paths together.
+Do not infer a pass for independent policy observations, builds or release provenance.
 Review the [upgrade and rollback packets](../upgrades.md); reversal restores
 exact prior ownership and behavior, not current security authorization. Do not
 roll back to bypass a required check.
