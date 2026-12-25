@@ -24,11 +24,11 @@ pub const WORKFLOW_COMMIT: &str = "772ca83e386c883c88cc3b936d69f8cb3216c91e";
 /// hardening. Both entries authenticate the same embedded digest; only the workflow pin moves.
 pub const WORKFLOW_COMMIT_V2: &str = "e5e9c0d31baff87e357046d81068b646a39a9f23";
 /// Accepted workflows head pinned by the separately reviewed bootstrap-v3 successor.
-/// Settled at workflows PR #27 head `5fdb252942296edb6e741e1b5212d47b50dd2f76`:
+/// Settled at workflows PR #27 head `88888f8801b81db6ca4c959ddd3df00b9a1e30bd`:
 /// `pins/tools.json` is byte-identical to bootstrap-v2 and the bootstrap callers are
 /// unchanged; this slice adds verified checksum-metadata classification to the fixed
 /// secret-scan gate. All catalogs authenticate the same embedded tool digest.
-pub const WORKFLOW_COMMIT_V3: &str = "5fdb252942296edb6e741e1b5212d47b50dd2f76";
+pub const WORKFLOW_COMMIT_V3: &str = "88888f8801b81db6ca4c959ddd3df00b9a1e30bd";
 /// Runtime contract frozen by the reviewed bootstrap catalogs and recorded in every
 /// lock they render. Patch releases keep this value, so a catalog id renders the
 /// same lock bytes across a patch line; see `crate::runtime`.
@@ -784,11 +784,11 @@ mod tests {
     const V3_GOLDENS: &[(&str, &str)] = &[
         (
             ".github/workflows/armorer-build.yml",
-            "5d47c0db3b783f46fb18337ee2bdef9d2ee8fca8fd34abbd789bbc025576f91c",
+            "72209fa2aba61b3b6caf06235037bca357909fd7c3c9ede15d3069e4d57c27cd",
         ),
         (
             ".github/workflows/armorer-ci.yml",
-            "17b7e9d6844248fbf6d857b3827470858d1de535ec3948958efd7c2919381488",
+            "4d7c0bd6ab5cb847200fd310b7320a81defb2e2302bf4669b5937befa2f336bf",
         ),
         (
             "rust-toolchain.toml",
@@ -884,7 +884,7 @@ mod tests {
         );
         assert_eq!(
             WORKFLOW_COMMIT_V3,
-            "5fdb252942296edb6e741e1b5212d47b50dd2f76"
+            "88888f8801b81db6ca4c959ddd3df00b9a1e30bd"
         );
         assert_eq!(digest(TOOLS), TOOLS_SHA256);
         let v1 = reviewed().unwrap();
