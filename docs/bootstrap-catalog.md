@@ -24,7 +24,7 @@ The production registry has two entries. `bootstrap-v2` remains the default for
 new bootstrap, pinning workflows main
 `e5e9c0d31baff87e357046d81068b646a39a9f23`. `bootstrap-v3` is the reviewed successor
 selectable for upgrades, pinning the reviewed secret-scan hardening commit
-`c7b0ad03373c4c65d3175b2f75ffaf842203145b` at the armorer-workflows PR #27 head.
+`14ef592c80382268778389ae49b8f5b332e5c36a`, the merged armorer-workflows PR #27 commit.
 Its tool catalog was read from the authenticated GitHub HTTPS API at the
 predecessor commit `772ca83e386c883c88cc3b936d69f8cb3216c91e`, compared
 byte-for-byte with its clean checkout and checked against Git blob
