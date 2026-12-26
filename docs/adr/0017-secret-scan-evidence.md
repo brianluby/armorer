@@ -86,6 +86,9 @@ Reject skipped, stale or substituted results. Prove effective protections
 before promotion. Revoke by disallowing old revisions first, then retiring
 the record upstream. An offline snapshot cannot observe later revocation.
 
+[ADR 0018](0018-reviewed-scan-deployment.md) defines the deployment prerequisites.
+It grants no merge authority. The registry remains inactive.
+
 ## Adoption and reversal
 
 No consumer file or schema changes. Preserve `bootstrap-v2` and `bootstrap-v3`.
