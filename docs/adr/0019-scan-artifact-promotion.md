@@ -8,6 +8,31 @@ reviewer, publication or deployment is approved. Keep the production inventory
 and [review registry](0017-secret-scan-evidence.md) pinned empty. The
 [merge prerequisite](0018-reviewed-scan-deployment.md) is unmet.
 
+## Production disposition
+
+On 2026-12-26 the owner selected **F-01(c): close production C2 at synthetic
+qualification for this architecture**. The [provider study](../scan-provider-feasibility.md)
+found no supported way to check current authorization at the protected update.
+An offline verifier sees identical bytes before and after a withdrawal. Neither
+request-time validity nor migration to another provider was accepted.
+
+Retain the synthetic v2 verifier and regression suite. Keep the inquiry unsent,
+the experimental inventory and registry empty, and real external claims blocking.
+No production acquisition, distribution, privileged infrastructure or enrollment.
+The design below is retained for reference, not a backlog of approved work.
+The owner must explicitly reopen C2 based on materially new enforcement evidence
+or a separately approved security-model change. Reopening alone grants no rights.
+
+* **F-02:** the six distinct roles below are not staffed. Independent administration
+  of decisions, recovery, settings visibility and key custody is unproven; one
+  account with control over all of them cannot supply that independence.
+* **F-03:** the historical claim omits the publisher triplet and would require a
+  global alias. No finite authenticated namespace or complete assignment history
+  exists. Deny the alias, including for the original consumer.
+* **F-04/F-05:** withdrawal can permanently freeze even a corrective PR. Neither
+  that risk nor a broad writer credential is accepted. The [deployment contract](0018-reviewed-scan-deployment.md)
+  remains unmet. These are blockers, not waived findings.
+
 ## What a proof means
 
 For a single reported field, the trusted runtime independently computes the same
@@ -70,8 +95,10 @@ records and any separately authorized, access-controlled staging copy.
    publisher statement explicitly identifying the exact case-sensitive short
    model name and full revision as an unambiguous designation of the qualified
    source for these paths, plus independent owner approval of this mapping in
-   Armorer's supported namespace. Check all known bindings and prior decisions
-   for competing claims, including aliases, case variants, transfers and forks.
+   Armorer's supported namespace. Require a pinned, independently reviewed finite
+   namespace with complete current and historical bindings, reservations and
+   tombstones. Reject incomplete history, conflicting paths, aliases, case
+   variants, transfers and forks. This cannot establish worldwide exclusivity.
    Do not infer exclusivity from a Git revision, one lookup result, file equality
    or a publisher's general model list. Unresolved conflict denies the binding;
    never silently reassign it. Without it only the complete literal identity

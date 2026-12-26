@@ -8,6 +8,12 @@ authorized. No change to the accepted classifier, published catalogs, branch
 settings, credentials, CI or merge authority. No record or reviewer approved. No
 production merge path has been established.
 
+**Owner disposition, 2026-12-26:** [option C](0019-scan-artifact-promotion.md#production-disposition)
+ends production C2 work at synthetic qualification. Do not commission the
+privileged observer, controller, promotion store or writer. The following
+contract documents why admission is unsupported, not an implementation queue.
+C1 recomputes a local proof, so it needs no live exception authority.
+
 ## Decision and alternatives
 
 A human requests one exact PR merge from a protected operator host. An independent
@@ -190,6 +196,12 @@ stale record. Approve replacement runtime and catalog first. After confirmed mer
 freeze admission until the separate steady-state promotion is current. Invalidate
 on any change or uncertainty. A frozen state permits no merges. If a safe
 transition cannot be qualified, remain unenrolled or frozen, not bypassed.
+A withdrawn source may be needed to pass the very PR removing it. This is a
+potentially permanent deadlock, not a temporary outage. Before any future
+C2 enrollment require explicit per-consumer acceptance of indefinite freeze
+and an independently authorized incident procedure. Escalation cannot grant a
+merge: restore trustworthy observation and requalify a replacement without the
+withdrawn evidence, or remain frozen. No such risk acceptance is recorded.
 
 Two additional contracts are required before deployment, not observer features.
 First, authenticate hosted scan evidence from an isolated trusted job before
@@ -264,9 +276,10 @@ proves an atomic guarantee. Require a documented provider contract covering targ
 ref, parents, tree, attempt, effective protections and live authorization
 including withdrawal and expiry at update. Direct ref writes are not a substitute
 for a PR-only merge. Without such a contract the writer is unsupported even if
-every other prerequisite passes. If the owner requires a provider credential
-intrinsically unable to release, Contents write is also unsupported regardless of
-egress restrictions.
+every other prerequisite passes. Broad Contents write is a separate blocker.
+No compensating boundary is approved. Reconsider it only with intrinsically
+narrower permissions or a separately reviewed and authorized custody and
+egress design, never on the strength of the controller's intended operation.
 
 Prove enforcement for each actual enrollment independently of disposable trials.
 Bind authenticated, repository-specific challenge outcomes to both active

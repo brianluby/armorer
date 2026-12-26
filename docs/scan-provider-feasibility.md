@@ -97,7 +97,15 @@ also covers ref and release operations. It is not a merge-only credential.
   hook return and commit. Migration would require a separate trust decision and
   proof of coverage, serialization, time and failure semantics.
 
-## Evidence needed to reopen the decision
+## Owner decision and evidence needed to reopen
+
+On 2026-12-26 the owner selected [F-01(c)](adr/0019-scan-artifact-promotion.md#production-disposition):
+C2 ends at synthetic qualification on this architecture. Rechecking at request
+submission would leave a race; changing providers would require a separate trust
+decision. Neither was authorized. No further production qualification is planned.
+Only an explicit owner decision on materially new enforcement evidence or a
+separately approved change in security goals can reopen C2. The following are
+requirements under the unchanged goals, not authorization to begin work.
 
 1. Obtain a versioned provider contract or equivalent proof that **one** PR
    update compares every condition above and writes nothing on any mismatch.
@@ -108,8 +116,8 @@ also covers ref and release operations. It is not a merge-only credential.
 2. Independently qualify protected decision storage, full settings visibility,
    authenticated hosted evidence, isolated replay and a fenced, fixed-route App
    writer. Prove both direct and nested pins are revoked together. Never give
-   the writer administration rights. If intrinsically merge-only credentials
-   are required, Contents write remains a separate blocker.
+   the writer administration rights. Contents write remains a separate blocker;
+   no compensating isolation boundary has been approved.
 3. Only under separate authorization, challenge the two layers in disposable
    repositories of the same ownership and plan, then each proposed enrollment.
    Require rejection of alternate writers, direct updates, missing review,

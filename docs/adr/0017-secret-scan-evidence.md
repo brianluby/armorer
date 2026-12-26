@@ -6,6 +6,14 @@ artifact verification. Published bootstrap-v3 remains
 file-checksum-only. No reviewer, individual finding, protection
 change, activation or successor catalog is authorized by this decision.
 
+**Owner decision, 2026-12-26 (F-01 option C):** synthetic qualification is
+C2's terminal outcome for the current architecture, not a pending rollout.
+Keep its tests and empty inventory on the experimental branch. Promote C1
+separately with repository checksums, without an artifact inventory or a
+review registry. Synthetic identifiers (C3) still require an independent
+proof; neither a frozen corpus nor a human judgment is such a proof.
+See the [decision and reopening criteria](0019-scan-artifact-promotion.md#production-disposition).
+
 ## Decision and threat model
 
 In production a scanner finding blocks unless the trusted runtime independently
@@ -64,7 +72,7 @@ relationship, not source authenticity, type resolution or wire compatibility.
 ### External artifact checksums (C2, synthetic only)
 
 Missing external artifacts need [independent byte evidence](../scan-artifact-evidence.md),
-not another digest in the same PR. The workflow pins a separate **empty**
+not another digest in the same PR. The experimental workflow pins an **empty**
 evidence inventory. A source binding cannot be supplied by the caller. Tests
 use generated public-like bytes, never real model assets. A valid local proof
 wins; only complete local absence can lead to an external proof. Contradictory
@@ -75,7 +83,7 @@ location, field name or file extension.
 
 ## Trusted registry, inactive in production
 
-The workflow runtime pins the exact empty v1 registry and has no reviewer
+The experimental runtime pins the exact empty v1 registry and has no reviewer
 roster. Missing or substituted data fails even on a clean scan. Synthetic tests
 exercise matching; production cannot opt in. No source file, environment
 variable or CLI option can promote a record. An unavailable checksum is not
@@ -123,7 +131,8 @@ New runtime behavior requires a reviewed workflows merge and a separate
 [authenticated catalog successor](../bootstrap-catalog.md). Check the builder's
 nested CI pin separately: moving the outer pin does not update it. Merge
 scanner revision A first; a subsequent builder revision B pins A and retains
-the identical scanner and registry. Catalog B needs separate authorization
+the identical scanner, verifier, lockfile and tool pins. Neither C1 revision
+should include experimental authorities. Catalog B needs separate authorization
 of direct CI at B and nested CI at A through B. Revoke both paths together.
 Do not infer a pass for independent policy observations, builds or release provenance.
 Review the [upgrade and rollback packets](../upgrades.md); reversal restores

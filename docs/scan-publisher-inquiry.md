@@ -1,7 +1,8 @@
 # C2.2: Qdrant publisher inquiry
 
-**Unsent draft.** No contact channel or respondent has been verified. Obtain
-separate owner authorization before outreach. Only the text below is for Qdrant.
+**Archived, unsent.** [Option C](adr/0019-scan-artifact-promotion.md#production-disposition)
+closed this inquiry. No contact channel or respondent has been verified. Do not
+send it. Reopening the investigation would not itself authorize outreach.
 
 ## Message
 

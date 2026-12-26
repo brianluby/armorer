@@ -1,6 +1,7 @@
 # Phase C2: offline evidence for external artifact checksums
 
-**Implemented for synthetic qualification only.** The runtime pins an empty
+**Terminal: synthetic only.** The [owner decision](adr/0019-scan-artifact-promotion.md#production-disposition)
+closes the production workstream. The experimental runtime pins an empty
 inventory. No publisher, alias, public bytes, exception, redistribution or
 deployment is approved. [ADR 0017](adr/0017-secret-scan-evidence.md) and
 [ADR 0018](adr/0018-reviewed-scan-deployment.md) remain in force.
@@ -126,10 +127,9 @@ duplicate keys, traversal, a decoy field, a second same-line detection, forged
 inventory and contradictory local proof. A neighboring credential must still
 block. Exercise missing evidence, retired pins and sanitized error output.
 
-The owner must decide whether to extend ADR 0017 to this proof class, which
-source and identity bindings to trust, and whether licensing and size permit a
-bundle. Approval of a design would not approve actual evidence. Keep the review
-registry empty; any finding-specific exception still requires both ADRs.
+No production source or alias is authorized. The controls below apply only if
+the owner explicitly reopens C2. Keep the review registry empty; no
+finding-specific exception follows from synthetic qualification.
 
 Preserve `bootstrap-v2` and `bootstrap-v3`. Deployment would require separately
 reviewed scanner A and builder B pinning A with identical scanner and evidence,
