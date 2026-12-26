@@ -14,6 +14,86 @@ It performs fixed authenticated native reads and retains blocking states, while
 all current-attempt, signing and publication authority stays false. It is not
 integrated into current main check/plan or the catalog's pinned callers.
 
+## Inspect deployment prerequisites without granting authority
+
+Run the explicit online observer from the reviewed Armorer binary. It never
+uses the checkout, `armorer.toml`, the global `--repository` path, an ambient
+GitHub login or a workflow token. Normal check, plan and upgrade stay offline.
+
+```sh
+armorer observe-deployment --repo-name brianluby/armorer-workflows
+```
+
+This is **inventory only**. Expect exit 2 for a stable incomplete observation.
+To compare against independently reviewed expectations, keep the profile outside
+the checkout and supply its exact approved SHA-256 from a separate source:
+
+```sh
+armorer observe-deployment --repo-name "$owner_and_repository" \
+  --profile "$external_profile" --expect-profile-sha256 "$approved_digest"
+```
+
+Do not derive the approved digest from an offered profile in the same step.
+The digest identifies the comparison input. It does not prove approval.
+Synthetic consumer example, not an enrollment:
+
+```json
+{
+  "schema_version": 1,
+  "provider": "github.com",
+  "role": "consumer",
+  "repository": "example/project",
+  "repository_id": 42,
+  "owner_id": 7,
+  "default_ref": "refs/heads/main",
+  "minimum_reviews": 2,
+  "required_checks": [{"context": "trusted-ci", "integration_id": 33}],
+  "writer_app_id": 44
+}
+```
+
+Use a regular JSON file up to 64 KiB. Use exact case, positive signed 64-bit
+IDs, 1–10 reviews and 1–100 unique literal check contexts (printable ASCII,
+1–255 bytes, no wildcard syntax or outer whitespace). Runtime and catalog
+profiles use `runtime` and `catalog` and omit `writer_app_id`. They require
+code-owner review. A consumer without a designated writer cannot match.
+No profile means no inferred identity or expected checks. Inventory shows
+both consumer layers as a diagnostic baseline, not a role determination.
+
+Inspect `controls`, `observed_at` (Unix seconds), public IDs and
+`profile_sha256`. Exit 0 means only that the complete observed configuration
+matched the pinned profile. Exit 2 covers gaps or limited visibility. Exit 1
+covers invalid inputs, inconsistent observations and technical errors.
+`configured` is not `enforced`. `disabled` denotes a known missing or mismatched
+control. `denied` includes HTTP 401. `unknown` includes 403, 404 and hidden
+bypass lists. `unsupported` marks unmodeled policy or platform combinations.
+`error` includes failed reads, invalid responses, inconsistent identity or
+exhausted limits. Inspect every control; a hidden setting does not excuse an
+absent protection. Do not elevate credentials to make a comparison pass.
+
+Only public `api.github.com` GETs run. The observer trusts the host's
+`/usr/bin/curl` and TLS roots, clears the environment, disables curlrc and
+never follows redirects. It repeats the inspection with bracketing identity
+reads. Allow 15 seconds per request, 120 seconds total, 1 MiB per response body,
+8 MiB total successful transport output, up to 400 entries per list and
+at most 16 active branch rulesets. Public requests can exhaust rate limits.
+A 403 with zero remaining quota stops further requests and reports
+`reason: public-rate-limit`. Wait for the provider reset; do not substitute a
+privileged login. No raw provider response appears in the report.
+
+The supported profile is intentionally narrow: exact `main`, matching active
+ruleset details and effective rules, explicit bypass visibility, one integrity
+layer and, for consumers, one PR-only update layer. Inherited organization
+rules must identify the owner and select the repository by exact ID or literal
+name (`~ALL` is supported for repository selection only). Property selectors,
+other patterns and additional rules can block comparison. Classic branch
+protection must be visible and modeled: administrators included, no force push,
+deletion or lock, no additional policy. Public reads often cannot see those
+settings or bypass lists. Preserve stronger protections; never remove a rule
+to force a match. `enforcement` remains `not-tested` and all authorization
+fields stay false, including on exit 0. See [ADR 0018](adr/0018-reviewed-scan-deployment.md)
+and the [provider feasibility study](scan-provider-feasibility.md).
+
 ## Check account and visibility
 
 For GitHub.com on current plans, the documented platform matrix is:
