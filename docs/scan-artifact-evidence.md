@@ -5,6 +5,11 @@ inventory. No publisher, alias, public bytes, exception, redistribution or
 deployment is approved. [ADR 0017](adr/0017-secret-scan-evidence.md) and
 [ADR 0018](adr/0018-reviewed-scan-deployment.md) remain in force.
 
+[Proposed ADR 0019](adr/0019-scan-artifact-promotion.md) describes the gates
+before any public inclusion. Do not populate v1 with real files: both its
+inventory and its filenames would reproduce the individual scanner matches.
+The proposed aggregate commitment is not implemented or authorized.
+
 ## What is missing
 
 The [Qdrant/all-MiniLM-L6-v2-onnx tree at revision
@@ -51,7 +56,8 @@ Proposed flow: independent acquisition and review → immutable workflow bundle
   Never execute, deserialize as a model or normalize the payload.
 * Authenticate publisher, repository and revision-to-blob membership under an
   explicitly approved source authority. Record that evidence, acquisition
-  method, license basis, byte lengths and independently computed SHA-256s.
+  method, license basis, byte lengths and comparison outcomes. Compute each
+  SHA-256 privately; never record individual matched values.
   Require independent reproduction from the same immutable source before
   inclusion. Agreement alone cannot authenticate a compromised source.
 * Pin the exact versioned inventory and bundle in the trusted runtime. Validate
