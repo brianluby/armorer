@@ -71,6 +71,18 @@ bypass lists. `unsupported` marks unmodeled policy or platform combinations.
 exhausted limits. Inspect every control; a hidden setting does not excuse an
 absent protection. Do not elevate credentials to make a comparison pass.
 
+Every observation, even a match, reports
+`enrollment_blocker: privileged-settings-observer-required`. Enrollment requires
+separate authorization and qualification of an independently administered
+settings observer with full visibility. This is a necessary condition, not the
+only one. Do not give this public observer a privileged token.
+
+Check `controls.integrity_bypass` and, for a consumer or inventory-only run,
+`controls.writer_bypass`. A hidden actor list on an applicable layer is
+`unknown`, never an empty list. An unusable snapshot leaves bypass checks
+`unknown` too. Neither case can yield `configuration_matches: true`. A known
+absent layer is `disabled`, not evidence of zero bypass actors.
+
 Only public `api.github.com` GETs run. The observer trusts the host's
 `/usr/bin/curl` and TLS roots, clears the environment, disables curlrc and
 never follows redirects. It repeats the inspection with bracketing identity

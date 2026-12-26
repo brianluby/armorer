@@ -137,7 +137,28 @@ fn ref_drift_and_owner_substitution_reject_the_observation() {
         assert_ne!(code, 0);
         assert_eq!(report["configuration_matches"], false);
         assert_eq!(report["controls"]["snapshot"], "error", "{change}");
+        assert_eq!(report["controls"]["integrity_bypass"], "unknown");
+        assert_eq!(report["controls"]["writer_bypass"], "unknown");
     }
+}
+
+#[test]
+fn incomplete_upstream_snapshot_has_no_consumer_writer_layer() {
+    let mut profile = io::parse::<Profile>(policy().to_string().as_bytes()).unwrap();
+    profile.role = Role::Runtime;
+    profile.writer_app_id = None;
+    let (report, code) = inspect(
+        "acme/project",
+        Some(&profile),
+        Some(&"b".repeat(64)),
+        |_| Err(State::Denied),
+    )
+    .unwrap();
+    assert_eq!(code, 2);
+    assert_eq!(report["controls"]["snapshot"], "denied");
+    assert_eq!(report["controls"]["integrity_bypass"], "unknown");
+    assert!(report["controls"].get("writer_bypass").is_none());
+    assert_eq!(report["configuration_matches"], false);
 }
 
 #[test]

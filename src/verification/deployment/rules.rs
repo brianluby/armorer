@@ -631,7 +631,7 @@ mod tests {
 
     #[test]
     fn complete_public_shape_is_a_comparison_not_a_permit() {
-        let (profile, mut sets) = fixture(Role::Consumer);
+        let (profile, sets) = fixture(Role::Consumer);
         let sha = "a".repeat(40);
         let observe = |sets: &[Value]| {
             super::super::inspect(REPO, Some(&profile), Some(&"b".repeat(64)), |route| {
@@ -653,10 +653,26 @@ mod tests {
         assert_eq!(report["configuration_matches"], true);
         assert_eq!(report["merge_authorized"], false);
         assert_eq!(report["enforcement"], "not-tested");
-        sets[1].as_object_mut().unwrap().remove("bypass_actors");
-        let (report, code) = observe(&sets);
-        assert_eq!(code, 2);
-        assert_eq!(report["controls"]["writer_bypass"], "unknown");
+        assert_eq!(
+            report["enrollment_blocker"],
+            "privileged-settings-observer-required"
+        );
+        for (layer, control) in [(0, "integrity_bypass"), (1, "writer_bypass")] {
+            let mut hidden = sets.clone();
+            hidden[layer]
+                .as_object_mut()
+                .unwrap()
+                .remove("bypass_actors");
+            let (report, code) = observe(&hidden);
+            assert_eq!(code, 2);
+            assert_eq!(report["controls"][control], "unknown");
+            assert_eq!(report["configuration_matches"], false);
+            assert_eq!(report["merge_authorized"], false);
+            assert_eq!(
+                report["enrollment_blocker"],
+                "privileged-settings-observer-required"
+            );
+        }
     }
 
     fn assess(profile: &Profile, details: &[Value]) -> Controls {

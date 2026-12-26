@@ -1,7 +1,9 @@
 # ADR 0018: operator-invoked merge gate for reviewed scanner findings
 
 Status: owner approved the deployment prerequisite contract under [ADR
-0017](0017-secret-scan-evidence.md). Design only; implementation is not
+0017](0017-secret-scan-evidence.md) and separately authorized the implemented
+[public read-only observer](../platform-prerequisites.md#inspect-deployment-prerequisites-without-granting-authority).
+The privileged observer, merge writer and enrollment remain design only, not
 authorized. No change to the accepted classifier, published catalogs, branch
 settings, credentials, CI or merge authority. No record or reviewer approved. No
 production merge path has been established.
@@ -104,8 +106,8 @@ provisioning any of these privileges for discovery.
 ## First deliverable: non-authorizing prerequisite observation
 
 An explicit operator-only inspection, separate from `armorer check` and
-bootstrap/upgrade discovery, would accept an independently selected expected
-profile, not a consumer config. Version the profile and bind provider, repository
+bootstrap/upgrade discovery, accepts an optional independently selected expected
+profile, not a consumer config. The v1 profile binds provider, repository
 role (runtime, catalog or consumer), IDs, full name, exact default ref, expected
 integrity rules and required check contexts/source IDs, plus the consumer writer
 App ID when designated. An absent profile or missing App ID can show gaps but
@@ -167,11 +169,13 @@ forbidden.
 
 ## Enrollment and evidence dependencies
 
-The initial observer uses genuinely read-only access or public reads. An
-owner-approved profile digest comes from outside the repositories; without one,
+The initial observer uses public reads only. An owner-approved profile digest
+comes from outside the repositories; without one,
 report inventory only, never a comparison success. The privileged settings
-observer described above is a different, later decision. No current profile,
-installation, roster or external decision service is presumed.
+observer is a hard prerequisite for enrollment, requiring separate authorization
+and qualification. Every public report names this blocker even on a complete
+comparison match. No current profile, installation, roster or external decision
+service is presumed.
 
 To avoid a circular upgrade, rehearse the integrity and writer restrictions with
 admission frozen and the trusted registry empty. Before live use prove enforcement

@@ -432,7 +432,14 @@ fn inspect(
             Some(snapshot.repository_id),
             Some(snapshot.owner_id),
         ),
-        Err(state) => (Controls::from([("snapshot", state)]), None, None),
+        Err(state) => {
+            let mut controls =
+                Controls::from([("snapshot", state), ("integrity_bypass", State::Unknown)]);
+            if profile.is_none_or(|p| p.role == Role::Consumer) {
+                controls.insert("writer_bypass", State::Unknown);
+            }
+            (controls, None, None)
+        }
     };
     let matched = profile.is_some()
         && digest.is_some()
@@ -448,6 +455,7 @@ fn inspect(
         json!({"schema_version":1,"observed_at":observed,"repository_id":repository_id,"owner_id":owner_id,
         "profile_sha256":digest,"controls":controls,"configuration_matches":matched,"enforcement":"not-tested",
         "reason":exhausted.then_some("public-rate-limit"),
+        "enrollment_blocker":"privileged-settings-observer-required",
         "merge_authorized":false,"promotion_authorized":false,"publication_authorized":false,"exception_activation_authorized":false}),
         code,
     ))

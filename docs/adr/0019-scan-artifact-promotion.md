@@ -130,6 +130,19 @@ corroborates `sentence-transformers/all-MiniLM-L6-v2`, not the short-name and
 revision pair. Neither exact publisher confirmation nor file-specific clearance
 is established. No historical consumer edit is required or authorized.
 
+At this revision the candidate payloads fit the existing limits:
+
+| Member | Bytes | Remaining under 1 MiB |
+| --- | ---: | ---: |
+| `special_tokens_map.json` | 695 | 1,047,881 |
+| `tokenizer.json` | 711,661 | 336,915 |
+| `tokenizer_config.json` | 1,433 | 1,047,143 |
+
+The 713,789 payload bytes leave 3,480,515 bytes under 4 MiB **before** the
+index and notices. Recheck each member and the assembled total at every
+revision. An oversize member disqualifies the bundle even if the total fits;
+never raise a limit as part of a routine revision update.
+
 ## C2.1: do not publish scanner matches
 
 V1 writes the individual SHA-256 in both the index and the blob filename.
@@ -233,6 +246,21 @@ restores bytes only; it never revives authority. Removing a file cannot recall
 public history. Escalate rights or disclosure incidents separately.
 
 ## Evidence required before change
+
+* **Empty v2 golden vector** (`test_empty_v2_golden_vector`): after the
+  domain prefix and NUL, frame only `inventory.json` (14 name bytes, 104
+  content bytes), with no payload or notice. Use exactly the ASCII below
+  with LF line endings and one final LF. The aggregate commitment is
+  `38caed3ff10aed1037a908e44d77bfa74b92739a9df159b97f5b27aa060fede1`.
+
+  ```json
+  {
+    "schema_version": 2,
+    "scanner": "gitleaks/8.30.1",
+    "rule": "generic-api-key",
+    "sources": []
+  }
+  ```
 
 * Independently reproduce the same commitment from exact members. Reject
   missing or modified notices, relabeling, unlisted files, changed framing,
