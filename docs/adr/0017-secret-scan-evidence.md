@@ -1,7 +1,8 @@
 # ADR 0017: require independent evidence for secret-scan classification
 
 Status: owner approved implementation of a gated registry and synthetic tests,
-then independent Rust declaration verification. Published bootstrap-v3 remains
+then independent Rust declaration verification and synthetic-only external
+artifact verification. Published bootstrap-v3 remains
 file-checksum-only. No reviewer, individual finding, protection
 change, activation or successor catalog is authorized by this decision.
 
@@ -60,8 +61,15 @@ revision outside caller source. It reads bounded bytes and returns only match
 bits. Failure cannot fall through to approval. This establishes an exact token
 relationship, not source authenticity, type resolution or wire compatibility.
 
-Missing external artifacts need [independent evidence (C2 proposal)](../scan-artifact-evidence.md),
-not another digest in the same PR. Do not fetch them during classification.
+### External artifact checksums (C2, synthetic only)
+
+Missing external artifacts need [independent byte evidence](../scan-artifact-evidence.md),
+not another digest in the same PR. The workflow pins a separate **empty**
+evidence inventory. A source binding cannot be supplied by the caller. Tests
+use generated public-like bytes, never real model assets. A valid local proof
+wins; only complete local absence can lead to an external proof. Contradictory
+claims remain blocking. No new publisher authority, short-name mapping or
+exception is approved. Do not fetch artifacts during classification.
 Synthetic identifiers have no inherent proof. No class qualifies by shape,
 location, field name or file extension.
 

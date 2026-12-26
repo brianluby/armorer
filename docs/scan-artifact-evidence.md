@@ -1,8 +1,8 @@
 # Phase C2: offline evidence for external artifact checksums
 
-**Proposed, not approved.** Keep findings without independent proof blocking.
-This note authorizes no acquisition, implementation, trust root, finding review,
-registry entry or deployment. [ADR 0017](adr/0017-secret-scan-evidence.md) and
+**Implemented for synthetic qualification only.** The runtime pins an empty
+inventory. No publisher, alias, public bytes, exception, redistribution or
+deployment is approved. [ADR 0017](adr/0017-secret-scan-evidence.md) and
 [ADR 0018](adr/0018-reviewed-scan-deployment.md) remain in force.
 
 ## What is missing
@@ -13,9 +13,11 @@ lists `special_tokens_map.json`, `tokenizer.json` and `tokenizer_config.json`.
 That identifies candidates, not authenticated file contents. Historical BEAM
 JSON gives `embedding.model` (`all-MiniLM-L6-v2`), `embedding.revision` and an
 `embedding.file_sha256` map, but no publisher. Repeating consumer pins in
-another file gives no independent authority. No bytes or findings have been
-verified here. Even an exact match would not establish which files a historical
-run used, model safety or build provenance.
+another file gives no independent authority. [FastEmbed's source mapping](https://github.com/qdrant/fastembed/blob/fca870fd04009b1b618f06a32b51dda06987c272/fastembed/text/pooled_normalized_embedding.py#L12-L25)
+corroborates the qualified model and repository, not an exclusive historical
+short-name binding. Private byte comparison is not permission to include those
+bytes. Even an exact match does not establish which files a historical run
+used, model safety or build provenance.
 
 ## Approaches
 
@@ -79,6 +81,29 @@ Proposed flow: independent acquisition and review → immutable workflow bundle
    to the recomputed digest. No basename search, path aliases, digest lookup,
    repository-specific branches or exemptions for siblings. Count external
    evidence separately; keep reports transient and never log matches or lines.
+
+## Synthetic qualification contract
+
+The **workflow runtime**, not a caller lock or managed file, fixes the inventory
+path, schema, scanner, rule and SHA-256 of the exact inventory bytes. An empty
+inventory is valid only at that exact pin. Validate the entire directory even
+on a clean scan. Nonempty test inventories bind each exact model/revision to a
+unique provider, publisher and repository. File entries name a canonical
+relative path, byte length and SHA-256. Match only after rehashing all supplied
+bytes. No URL, credential, download or consumer-provided evidence is involved.
+
+The v1 document has a root integer `schema_version` of 1. The `embedding`
+object supplies `model`, `revision`, `file_sha256` and either the full
+`provider`/`publisher`/`repository` triplet or none. Only an explicit
+`allow_unqualified: true` on that trusted inventory source can permit omission.
+A partial or conflicting triplet always fails. No such binding exists in the
+pinned empty inventory. The flag is not a field consumers can set. This tests
+how a future decision could be represented, not who may authorize one.
+
+Count external matches **within** verified metadata, not as reviews. A failed
+artifact proof cannot consume a review. Existing successful file proofs and
+Rust item proofs keep their meanings. The independent policy-v1 gate still
+requires no raw detections.
 
 ## Qualification and withdrawal
 
