@@ -1,10 +1,12 @@
 # ADR 0019: govern production evidence for external artifact checksums
 
-Status: proposed design only. No authority, mapping, rights clearance, evidence,
-reviewer, implementation, publication, deployment or repository change is
-approved. Keep [C2 v1](../scan-artifact-evidence.md) synthetic-only with the
-pinned empty inventory. Keep the [review registry](0017-secret-scan-evidence.md)
-empty. The [merge prerequisite](0018-reviewed-scan-deployment.md) is unmet.
+Status: **owner-approved design**. Implementation approval is limited to
+[synthetic v2 qualification](../scan-artifact-evidence.md) (C2.1) and preparing
+an [unsent inquiry and review checklist](../scan-publisher-inquiry.md) (C2.2).
+No contact, acquisition, authority, mapping, rights clearance, real evidence,
+reviewer, publication or deployment is approved. Keep the production inventory
+and [review registry](0017-secret-scan-evidence.md) pinned empty. The
+[merge prerequisite](0018-reviewed-scan-deployment.md) is unmet.
 
 ## What a proof means
 
@@ -128,11 +130,11 @@ corroborates `sentence-transformers/all-MiniLM-L6-v2`, not the short-name and
 revision pair. Neither exact publisher confirmation nor file-specific clearance
 is established. No historical consumer edit is required or authorized.
 
-## Proposed v2: do not publish scanner matches
+## C2.1: do not publish scanner matches
 
 V1 writes the individual SHA-256 in both the index and the blob filename.
 Populating it would reproduce the matched strings. Do not repurpose v1 or
-encode the same values another way. A future separately reviewed v2 would:
+encode the same values another way. The synthetic v2 implementation must:
 
 * Pin **one** domain-separated SHA-256 commitment in the reviewed runtime. Hash the
   fixed ASCII prefix `armorer-scan-artifacts-v2` followed by a zero byte, then

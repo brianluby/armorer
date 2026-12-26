@@ -5,10 +5,10 @@ inventory. No publisher, alias, public bytes, exception, redistribution or
 deployment is approved. [ADR 0017](adr/0017-secret-scan-evidence.md) and
 [ADR 0018](adr/0018-reviewed-scan-deployment.md) remain in force.
 
-[Proposed ADR 0019](adr/0019-scan-artifact-promotion.md) describes the gates
-before any public inclusion. Do not populate v1 with real files: both its
-inventory and its filenames would reproduce the individual scanner matches.
-The proposed aggregate commitment is not implemented or authorized.
+[ADR 0019](adr/0019-scan-artifact-promotion.md) approves the governance design,
+synthetic v2 verification and [preparation of an unsent publisher inquiry](scan-publisher-inquiry.md).
+No authority to contact the publisher or acquire files follows. Never populate
+v1 with real files: its inventory and filenames would reproduce individual matches.
 
 ## What is missing
 
@@ -90,15 +90,20 @@ Proposed flow: independent acquisition and review → immutable workflow bundle
 
 ## Synthetic qualification contract
 
-The **workflow runtime**, not a caller lock or managed file, fixes the inventory
-path, schema, scanner, rule and SHA-256 of the exact inventory bytes. An empty
-inventory is valid only at that exact pin. Validate the entire directory even
-on a clean scan. Nonempty test inventories bind each exact model/revision to a
-unique provider, publisher and repository. File entries name a canonical
-relative path, byte length and SHA-256. Match only after rehashing all supplied
-bytes. No URL, credential, download or consumer-provided evidence is involved.
+The **workflow runtime**, not a caller lock or managed file, fixes the v2
+inventory path, schema, scanner, rule and [aggregate SHA-256 framing](adr/0019-scan-artifact-promotion.md#c21-do-not-publish-scanner-matches).
+The pin authenticates every name and byte, including the inventory and notices,
+before parsing. Even on a clean scan only the exact pinned empty bundle is
+accepted. There is no v1 fallback. Nonempty synthetic inventories bind each
+model/revision to a unique provider, publisher and repository. Each exact path
+names one numbered payload, its byte length and one or more notice members.
+Notices can be shared; payload members cannot. Compute individual digests only
+in memory. Require a literal ASCII inventory without JSON escapes and reject
+payload digest literals in any member. This does not prevent rehashing or
+replace disclosure review. Notice integrity does not prove legal sufficiency. No URL, credential,
+download or consumer-provided evidence is involved.
 
-The v1 document has a root integer `schema_version` of 1. The `embedding`
+The consumer document still has a root integer `schema_version` of 1. The `embedding`
 object supplies `model`, `revision`, `file_sha256` and either the full
 `provider`/`publisher`/`repository` triplet or none. Only an explicit
 `allow_unqualified: true` on that trusted inventory source can permit omission.
