@@ -1,7 +1,8 @@
 # ADR 0017: require independent evidence for secret-scan classification
 
-Status: owner approved implementation of a gated registry and synthetic tests.
-Production remains checksum-only. No reviewer, individual finding, protection
+Status: owner approved implementation of a gated registry and synthetic tests,
+then independent Rust declaration verification. Published bootstrap-v3 remains
+file-checksum-only. No reviewer, individual finding, protection
 change, activation or successor catalog is authorized by this decision.
 
 ## Decision and threat model
@@ -39,12 +40,30 @@ trusted runtime or runner is outside the classifier's protection.
 | Require manual review while blocking (selected) | A reviewer can investigate context without making a PR its own authority. | Review work scales with findings. A comment or dismissal cannot turn the gate green. |
 | Correct the consumer | Fix a real leak or incorrect metadata at its source. No new trust or upgrade required. | Do not rewrite valid historical evidence, frozen fixtures or generated contracts to change scanner output. |
 
-A semantic fingerprint can cover selected parsed Rust items, remove docs and
-test-only items and hash reprinted tokens. Hashing the whole source cannot
-check that claim. A missing external artifact needs independent authenticated
-provenance, not another digest in the same PR. Do not fetch it or require its
-inclusion. A synthetic identifier has no inherent proof. None of these three
-classes qualifies by shape, location, field name or file extension.
+### Independent Rust item verification (C1)
+
+The candidate workflow adds `rust-item-sha256-v1`, not an approval. A unique
+literal TOML `wire` map entry selects an exact root-relative `.rs` file and a
+single top-level struct or enum by name. Require a single `generic-api-key`
+detection on its line and bind the entire reported lowercase digest to that
+literal and parsed field. Duplicate values, links, ambiguous declarations,
+conditional targets and unsupported inputs cannot prove a claim. No consumer
+configuration, compilation, macro expansion or generator is involved.
+
+The independent parser removes `doc` attributes from declarations, variants
+and fields. Preserve all other supported attributes and order. Hash the UTF-8
+bytes of the selected item's `ToTokens` stream display, without a final newline
+or selector. Treat the locked parser/printer versions and golden vectors as
+part of this profile. A printer change requires requalification, not automatic
+acceptance of another output. The helper is built from the trusted workflow
+revision outside caller source. It reads bounded bytes and returns only match
+bits. Failure cannot fall through to approval. This establishes an exact token
+relationship, not source authenticity, type resolution or wire compatibility.
+
+Missing external artifacts need [independent evidence (C2 proposal)](../scan-artifact-evidence.md),
+not another digest in the same PR. Do not fetch them during classification.
+Synthetic identifiers have no inherent proof. No class qualifies by shape,
+location, field name or file extension.
 
 ## Trusted registry, inactive in production
 
