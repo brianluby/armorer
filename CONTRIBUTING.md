@@ -58,11 +58,16 @@ To run one (nightly toolchain and `cargo install cargo-fuzz` required):
 cargo +nightly fuzz run <name> -- -max_total_time=60
 ```
 
-CI only compile-checks them with `cargo check --locked --manifest-path
+CI only compile-checks them with `cargo check --manifest-path
 fuzz/Cargo.toml`. Add a target for each new hand-written parser of untrusted
 bytes. **This is the way.**
 
 ## Keep the contracts exact
+
+For a Rust API change, update the [public API inventory](docs/public-api-inventory.md)
+and describe affected callers, feature exports and the proposed version signal
+in the pull request. [ADR 0016](docs/adr/0016-library-is-a-supported-public-api.md)
+leaves the compatibility rule and enforcement check open for owner review.
 
 Regenerate schemas after changing serialized contracts. Build the checkout's
 binary in a fixed target directory and stage all 26 outputs before replacing

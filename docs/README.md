@@ -6,6 +6,9 @@ Know your task. Take the guide that serves it. Keep the evidence close.
 
 ## Learn the craft
 
+Start with the [draft Linux 0.1.0 release notes](release-0.1.0.md) for first-tag
+scope, local recovery, independent verification and all 26 schema versions.
+
 Read [onboarding](onboarding.md) for your first inspection, then
 [the CLI reference](cli-reference.md) for exact commands and status codes.
 Use [the profile walkthrough](profiles.md) for library, CLI and service selections.

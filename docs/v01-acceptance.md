@@ -1,5 +1,9 @@
 # Armorer v0.1 acceptance ledger
 
+> **Historical epic snapshot.** The [draft Linux 0.1.0 release notes](release-0.1.0.md)
+> describe the narrower first tag. They do not close the full epic, either pilot
+> or any operational gate. Read status labels below as of the recorded dates.
+
 Reconciled on 2026-11-12 UTC from Veans project **16**, epic **#1 / database ID 1304**.
 The source baseline is `ab526d7a0d3b547cc39041b52262e60173223b49` (PR #27); workflow baseline is `b94969c7030b8c1105882a1374ed4d7a3eab653a`.
 `#N` is a project index; database IDs below are API identities. All nine full

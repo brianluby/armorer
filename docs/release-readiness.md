@@ -65,6 +65,34 @@ reviewed adapters.
 The owner provisions values locally. Never collect values or bypass explicit
 bindings with inherited secret sets.
 
+### Linux rollout checklist (not authorization)
+
+1. Protect `main` in both the source and workflow repositories. Require PRs,
+   independent code-owner review, dismissal of stale approvals and exact checks
+   from the expected apps. Disallow bypass, deletion and force pushes. Review
+   nested pins as well as each caller. A bootstrap pin is not a release root.
+2. On the publishing repository enable immutable releases. Protect tag updates
+   and deletions with an active rule including the exact `refs/tags/v0.1.0` or
+   `~ALL`, without exclusions or bypass actors. `v*` alone does not satisfy the
+   verifier. Restrict creation separately; do not create a tag for rehearsal.
+3. Preconfigure `release-publish` with reviewed individual users, self-review
+   prevention, no admin bypass, and exactly branch `main` and tag `v*` policies.
+   Require a reviewer independent of both initiating and rerun actors. Reject
+   untrusted events before granting privileges. Bind production to a stable tag
+   push and the exact approved source, workflow, run and current attempt.
+4. Provision fixed authenticated executables and inputs before granting tokens.
+   Isolate the settings observer; never grant CI administration write to reveal
+   hidden ruleset fields. Missing bypass data is unknown, not an empty list.
+   Limit the publisher to contents/deployments write and actions read. Recheck
+   all gates before mutation, including one active attempt-bound deployment;
+   qualify automatic environment deployment behavior, not just concurrency.
+5. First require a protected nonpublishing main rehearsal, independent Linux
+   verification and separately authorized provider recovery trials. Preserve
+   the private journal outside checkouts. Approve staging against the exact
+   plan, then obtain **new** publish approval against the returned draft ID and
+   served-byte receipt. On drift or ambiguous writes, stop and use
+   [release recovery](release-recovery.md); never relax protection to retry.
+
 ## Bind Apple finalization to the final archive
 
 For macOS CLI/service deliverables, retain unsigned, signed, notarized and packaged
