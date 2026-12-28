@@ -83,7 +83,7 @@ fn pinned_verifier() -> (PathBuf, ByteIdentity) {
     identity.matches(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         identity,
-        armorer::verification::sigstore::qualified_native_verifier().unwrap()
+        armorer_internal::verification::sigstore::qualified_native_verifier().unwrap()
     );
     (path, identity)
 }

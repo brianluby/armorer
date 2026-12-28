@@ -1,7 +1,7 @@
 //! Inventory-first authentication of every declared release asset; no fallback or artifact execution.
 use super::{
     context::TrustedReleaseContext,
-    cyclonedx::{OfflineSbomValidator, ValidatedSbom},
+    cyclonedx::{OfflineSbomValidator, ValidatedSbom, qualified_native_validator},
     graph::CargoGraphV2,
     io,
     sigstore::{self, ExpectedAttestation, OfflineVerifier, VerifiedAttestation},
@@ -51,7 +51,7 @@ fn preflight_assets(assets: &[Asset], retained_bytes: u64) -> Result<()> {
 /// Complete authenticated file/graph/schema evidence, distinct from publication or operational acceptance.
 /// A failed required slot produces no result, and ordinary JSON cannot manufacture this result.
 /// ```compile_fail
-/// let proof: armorer::verification::release::AuthenticatedReleaseFiles = serde_json::from_str("{}").unwrap();
+/// let proof: armorer_internal::verification::release::AuthenticatedReleaseFiles = serde_json::from_str("{}").unwrap();
 /// ```
 pub struct AuthenticatedReleaseFiles {
     workspace: tempfile::TempDir,
@@ -73,6 +73,12 @@ impl AuthenticatedReleaseFiles {
     ) -> Result<Self> {
         let started = Instant::now();
         context.validate_at(sigstore::wall_time()?)?;
+        // An archive may be qualified on either Linux host, but release verification
+        // must run on the one whose exact validator was independently approved.
+        require(
+            *context.sbom_validator() == qualified_native_validator()?,
+            "release-sbom-validator-context-mismatch",
+        )?;
         context.bind_verifier(verifier)?;
         require(
             fs::symlink_metadata(directory)?.is_dir(),
@@ -116,12 +122,7 @@ impl AuthenticatedReleaseFiles {
             &inventory.assets,
             inventory_identity.size + inventory_bundle.size,
         )?;
-        inventory.validate_against(
-            context.config(),
-            context.policy(),
-            context.inputs(),
-            sigstore::wall_time()?,
-        )?;
+        context.validate_inventory(&inventory, sigstore::wall_time()?)?;
         // Names are unique after validation; one index replaces the per-asset linear
         // scans below so maximum-scale releases stay inside the verification budget.
         let by_name: BTreeMap<&str, &Asset> = inventory
@@ -402,6 +403,56 @@ fn validate_retained_reference(
         }),
         "release-platform-evidence-bytes-not-retained",
     )
+}
+
+/// Authenticate one pre-inventory slot. A partial proof never constructs a release or writer permit.
+pub fn verify_linux_payload(
+    context: &TrustedReleaseContext,
+    verifier: &OfflineVerifier,
+    subject: &Path,
+    bundle: &Path,
+    predicate_asset: Option<&Path>,
+) -> Result<VerifiedAttestation> {
+    context.validate_at(sigstore::wall_time()?)?;
+    context.bind_verifier(verifier)?;
+    let name = subject
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| Error::Invalid("linux-subject-name".into()))?;
+    let predicate = if predicate_asset.is_some() {
+        Predicate::CycloneDxV15
+    } else {
+        Predicate::SlsaProvenanceV1
+    };
+    let (scope, cap) = if name == INVENTORY_NAME && predicate_asset.is_none() {
+        (EvidenceScope::Inventory, MAX_METADATA)
+    } else {
+        let assets = crate::trust::inventory::expected_assets(context.config(), context.policy())?;
+        let role = assets
+            .iter()
+            .find(|asset| asset.name == name)
+            .ok_or_else(|| Error::Invalid("linux-subject-not-selected".into()))?
+            .role;
+        let paired = assets.iter().any(|slot| {
+            slot.predicate == Some(predicate)
+                && matches!(slot.subjects.as_slice(), [subject] if subject == name)
+                && slot.predicate_asset.as_deref()
+                    == predicate_asset.and_then(|p| p.file_name()?.to_str())
+        });
+        require(paired, "linux-attestation-slot-mismatch")?;
+        (slot_scope(role, predicate)?, asset_cap(role))
+    };
+    let expected = context.attestation(name, scope, predicate)?;
+    let proof = verifier.verify(subject, &io::identity(subject, cap)?, bundle, &expected)?;
+    if let Some(path) = predicate_asset {
+        require(
+            proof.predicate()
+                == &io::parse::<serde_json::Value>(&io::read_bounded(path, MAX_METADATA)?)?,
+            "authenticated-sbom-predicate-document-mismatch",
+        )?;
+    }
+    context.validate_at(sigstore::wall_time()?)?;
+    Ok(proof)
 }
 
 /// Map exact role/predicate relationships to independently approved signer scopes.

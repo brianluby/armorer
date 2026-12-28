@@ -177,6 +177,75 @@ fn complete_manifest_opens() {
 }
 
 #[test]
+fn manifest_edition_cannot_select_another_reader() {
+    for (version, kind) in [(1, "native-v4"), (2, "native-v3"), (3, "native-v4")] {
+        assert!(
+            open_mutated(|v| {
+                v["schema_version"] = version.into();
+                v["context_kind"] = kind.into();
+            })
+            .is_err()
+        );
+    }
+    let trusted = trusted_with(b"different v3 document");
+    fs::write(
+        trusted.path().join("armorer-verification-context-v4.json"),
+        b"linux",
+    )
+    .unwrap();
+    let mut value = document(trusted.path(), &sha256(b"different v3 document"));
+    value["schema_version"] = 2.into();
+    value["context_kind"] = "native-v4".into();
+    let (path, digest) = put_json(trusted.path(), "linux.json", &value);
+    for command in ["verify-release", "publication"] {
+        let mut args = vec![command];
+        args.extend(manifest_args(&path, &digest));
+        if command == "publication" {
+            args.push("plan");
+        }
+        let out = run(trusted.path(), &args);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(message(&out).contains("unapproved-release-context"));
+    }
+}
+
+#[test]
+fn linux_preflight_authenticates_context_before_any_offered_file() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("armorer-verification-context-v4.json"),
+        b"unapproved",
+    )
+    .unwrap();
+    for action in [
+        vec!["--archive", "missing.tar"],
+        vec![
+            "--subject",
+            "missing.tar.gz",
+            "--bundle",
+            "missing.json",
+            "--gh",
+            "missing-gh",
+            "--trusted-root",
+            "missing-root",
+        ],
+    ] {
+        let digest = "0".repeat(64);
+        let mut args = vec![
+            "verify-linux-input",
+            "--trusted-inputs",
+            ".",
+            "--expect-context-sha256",
+            &digest,
+        ];
+        args.extend(action);
+        let out = run(dir.path(), &args);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(message(&out).contains("unapproved-release-context"));
+    }
+}
+
+#[test]
 fn unknown_fields_are_rejected_at_both_levels() {
     assert!(open_mutated(|v| v["extra"] = "x".into()).is_err());
     assert!(open_mutated(|v| v["publication"]["extra"] = "x".into()).is_err());
@@ -643,6 +712,10 @@ fn publication_without_block_is_a_clear_error() {
         vec!["recover-published", "--state-directory", state],
         vec![
             "stage",
+            "--observer-home",
+            "observer",
+            "--deployment-id",
+            "7",
             "--approval",
             "a",
             "--expect-approval-sha256",

@@ -7,7 +7,7 @@ use armorer::{
             Catalog, Enforcement,
         },
         evidence::{ArtifactEvidence, EvidenceRequirements, Outcome, StepKind},
-        inventory::{AssetRole, INVENTORY_BUNDLE_NAME, ReleaseInventory, expected_assets},
+        inventory::{AssetRole, ReleaseInventory, expected_assets},
         policy::{EvidenceScope, Predicate, VerificationPolicy},
         publication::{
             GithubReceipt, GithubState, LifecycleRecord, PublishSet, RegistryReceipt,
@@ -15,6 +15,7 @@ use armorer::{
         },
     },
 };
+use armorer_internal::trust::inventory::INVENTORY_BUNDLE_NAME;
 use serde::de::DeserializeOwned;
 use std::{
     collections::BTreeMap,
@@ -701,7 +702,10 @@ fn detached_inventory_authentication_is_required_without_creating_a_hash_cycle()
     let expected = ByteIdentity::from_bytes(&serialized);
     let expected_bundle = ByteIdentity::from_bytes(&detached);
     let mut all = bytes(&i);
-    all.insert(armorer::trust::inventory::INVENTORY_NAME.into(), serialized);
+    all.insert(
+        armorer_internal::trust::inventory::INVENTORY_NAME.into(),
+        serialized,
+    );
     all.insert(INVENTORY_BUNDLE_NAME.into(), detached.clone());
     i.compare_published_bytes(&all, &expected, &expected_bundle)
         .unwrap();
@@ -722,7 +726,7 @@ fn detached_inventory_authentication_is_required_without_creating_a_hash_cycle()
         format!("fixture:{original_name}").into_bytes(),
     );
     all.insert(
-        armorer::trust::inventory::INVENTORY_NAME.into(),
+        armorer_internal::trust::inventory::INVENTORY_NAME.into(),
         serialized.clone(),
     );
     all.insert(INVENTORY_BUNDLE_NAME.into(), detached.clone());

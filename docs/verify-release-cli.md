@@ -34,6 +34,7 @@ selected context:
 | `--context-kind` | Context file | Catalog semantics |
 | --- | --- | --- |
 | `native-v3` | `armorer-verification-context-v3.json` | Reviewed runtime distribution, target-specific native members and exact resolved root features |
+| `native-v4` | `armorer-verification-context-v4.json` | Catalog v3, runtime distribution v2, two GNU Linux baseline CLI selections, 26 inventory assets including diagnostic pairs |
 
 The removed `legacy-v1`/`native-v2` kinds are argument errors (ADR 0012); no fallback.
 
@@ -60,6 +61,17 @@ filesystem ancestry and no hostile process sharing the consumer's OS account
 remain required. See [offline verifier details](offline-verifier.md) for native
 version/root support, bounds and limitations.
 
+## Linux issuer preflight
+
+`armorer verify-linux-input --trusted-inputs DIR --expect-context-sha256 SHA`
+opens only native-v4. Add `--archive FILE` to check the entire approved runtime
+archive on a supported Linux host. Alternatively add `--subject FILE --bundle FILE
+--gh PATH --trusted-root FILE` to authenticate one fixed slot against the approved
+signer, trigger and run. For a CycloneDX predicate add `--predicate-asset FILE`
+with the exact retained SBOM. File names must match the approved selection.
+Neither form claims a complete release, authorizes publication or runs a release
+asset. The complete `verify-release` pass is still required.
+
 ## One manifest instead of seven flags
 
 The seven path and digest flags can instead be named by one JSON manifest, pinned by
@@ -71,12 +83,13 @@ armorer verify-release \
   --expect-manifest-sha256 '<independently approved 64-character SHA-256>'
 ```
 
-The manifest has `schema_version` 1, `contract: "armorer-release-inputs"` and one
-field per flag: `directory`, `trusted_inputs`, `expect_context_sha256`,
-`context_kind` (`native-v3`), `gh`, `trusted_root` and `cyclonedx`. An optional
+Use `schema_version` 1 with `native-v3`, or 2 with `native-v4`. Mixed pairs
+are rejected. Both use `contract: "armorer-release-inputs"` and one field per
+flag: `directory`, `trusted_inputs`, `expect_context_sha256`, `context_kind`,
+`gh`, `trusted_root` and `cyclonedx`. An optional
 `publication` block is ignored here and required by `publication`. See the
 [example](../examples/release-inputs/README.md) and
-`armorer schema release-inputs-manifest`.
+`armorer schema release-inputs-manifest` or `armorer schema release-inputs-manifest-v2`.
 
 * **Its digest is the approval.** The manifest holds the expected context digest, so
   it must not be trusted on its own. Armorer reads the file (at most 64 KiB, regular

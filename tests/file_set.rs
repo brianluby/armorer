@@ -7,6 +7,7 @@ use armorer::{
     plan::Disposition,
     upgrade::{self, merge::Decision},
 };
+use armorer_internal as armorer;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
@@ -188,7 +189,7 @@ fn upgrade_v2_to_wide_creates_the_sixth_file_and_replays_unchanged() {
     assert_eq!(p.direction, "upgrade");
     assert_eq!(p.source_catalog.as_ref().unwrap().id, "bootstrap-v2");
     assert_eq!(p.target_catalog.id, WIDE);
-    assert_eq!(p.target_catalog.revision, 5);
+    assert_eq!(p.target_catalog.revision, 6);
     assert_eq!(p.changes.len(), 6);
     assert_eq!(
         paths(p.changes.iter().map(|c| c.path.clone())),

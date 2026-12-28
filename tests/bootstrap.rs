@@ -3,6 +3,7 @@ use armorer::{
     config::load_lock,
     plan,
 };
+use armorer_internal as armorer;
 use std::{
     fs,
     io::Write,

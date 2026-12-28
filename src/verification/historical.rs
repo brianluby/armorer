@@ -26,7 +26,7 @@ const DEADLINE: Duration = Duration::from_secs(20 * 60);
 /// Exact bytes matched an independently selected historical allowlist, without signature authentication.
 /// This result cannot become an authenticated attestation or release proof.
 /// ```compile_fail
-/// let result: armorer::verification::historical::HistoricalByteMatch = serde_json::from_str("{}").unwrap();
+/// let result: armorer_internal::verification::historical::HistoricalByteMatch = serde_json::from_str("{}").unwrap();
 /// ```
 pub struct HistoricalByteMatch {
     // Retain private inert snapshots for the lifetime of this comparison result.

@@ -17,7 +17,7 @@ release, platform qualification or SLSA achievement.
 | Saved bootstrap plan | Version 2 and exact runtime; canonical typed digest and all current preimages must match. Upgrade packets keep their own version-1 contracts |
 | Ownership state | Current schema, the same patch-line runtime rule as the lock, and approved plan bindings; incompatible or malformed state blocks mutation |
 | Journal | Current schema, exact runtime and approved plan bindings; incompatible or malformed state blocks mutation |
-| Release verification | Native context v3, native catalog v2, runtime distribution v1 and Cargo graph v2; inventory, evidence and policy v1. Unknown fields/versions fail; independent expected context required |
+| Release verification | Context/catalog/distribution/manifest v3/2/1/1 or Linux v4/3/2/2; Cargo graph v2; inventory, evidence and policy v1. Mixed editions fail; independent expectations required |
 
 Editing a TOML comment changes the config digest. The lock must bind the reviewed
 new bytes. A saved plan must be regenerated and reviewed after relevant input,
@@ -25,7 +25,7 @@ ownership or intent changes. Reformatting plan JSON does not alter its typed
 digest, but changes to fields do. Duplicate JSON keys are rejected. Editing the
 stored digest is not a migration or approval.
 
-All 26 CLI schema names are in [the command reference](cli-reference.md).
+All 30 CLI schema names are in [the command reference](cli-reference.md).
 Schemas establish structure. Semantic validation, upstream authentication and
 hosted execution have separate gates.
 
@@ -66,7 +66,7 @@ Select the target. Prove the build on its own host. **This is the way.**
 ## Keep both version streams visible
 
 Armorer and `armorer-workflows` are versioned independently. New repositories
-use `bootstrap-v2` by default. `bootstrap-v3` and `bootstrap-v4` are explicit
+use `bootstrap-v2` by default. `bootstrap-v3`, `bootstrap-v4` and `bootstrap-v5` are explicit
 upgrades. Each [bootstrap catalog](bootstrap-catalog.md) binds one reviewed workflow commit and
 target-qualified tool distributions. Its renderer supplies locks and fixed
 unprivileged caller text; the separately approved [bootstrap](bootstrap-v2.md)
@@ -84,8 +84,8 @@ its own catalog, version or historical exception. The
 
 Main provides [bootstrap](bootstrap-v2.md) and [reviewed upgrade/import/rollback](upgrades.md)
 commands. Their independently approved packets do not reinterpret a v1 toolchain
-plan as permission for multi-file mutation. Native contexts v1, v2 and v3 have
-explicit frozen meanings; verification never retries a weaker context after failure.
+plan as permission for multi-file mutation. Native v3 and v4 are explicitly
+selected; verification never retries a weaker context after failure.
 
 Before adopting a future version, review its compatibility/catalog changes,
 owned generated bases, exact previews and recovery path. Preserve the original
@@ -104,5 +104,6 @@ After release, the [support policy](support-policy-draft.md) maintains the
 latest stable patch of the current released minor only, independently for each
 repository. A prerelease does not retire a maintained line. Platform support
 still requires qualification. [ADR 0020](adr/0020-linux-runtime-alternative.md)
-selects a separately versioned Linux runtime; it is not a current reader.
+selects a separately versioned Linux runtime; support for the reader is not
+approval of a distribution.
 Keep the experimental boundary explicit. **This is the way.**

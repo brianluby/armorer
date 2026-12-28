@@ -1,9 +1,20 @@
 # Explicit runtime and native tool identity migration
 
 The `native-catalog-v2`, `runtime-distribution-v1` and `verification-context-v3`
-schemas form the surviving native authority. Config/lock v1,
+schemas form the three-host authority. Config/lock v1,
 inventory/evidence v1 and Cargo graph v2 retain their previous
 bytes and meaning. No failure selects another version automatically.
+
+The separate [Linux edition](adr/0020-linux-runtime-alternative.md) uses
+`open_native_v4`, catalog v3, distribution v2 and manifest v2. It requires
+both GNU Linux CLI targets on `baseline` and runtime `0.1.0`. Build candidates
+come from the original successful [two-host dispatch](../.github/workflows/runtime-linux.yml),
+not the Linux subset of the development matrix. Check both ELF members in
+x86-64 then ARM64 order before exposing the native file. The same USTAR rules
+below apply, with a total limit of 256 MiB plus 20 KiB. No Mac execution is
+available in this edition. Archive review accepts either approved Linux validator
+pin; full verification requires the current host's exact approved validator.
+[Issuer preflight](verify-release-cli.md#linux-issuer-preflight) is not release approval.
 
 `TrustedReleaseContext::open_native_v3` reads
 `armorer-verification-context-v3.json`; its outer version is 3, its `release`

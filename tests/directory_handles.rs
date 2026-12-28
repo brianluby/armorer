@@ -4,6 +4,7 @@
 //! `armorer::safe_path`; this table pins the behavior recorded before that walk
 //! existed so the shared rules cannot drift.
 
+use armorer_internal as armorer;
 use std::path::Path;
 
 /// Hostile and normalizing inputs with the joined result `safe_path` returned

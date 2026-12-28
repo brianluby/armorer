@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::{
     ffi::OsString,
     process::{Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
     time::Duration,
 };
 
@@ -62,6 +63,36 @@ impl CapabilityReport {
     }
 }
 
+// Per-client native invocation ceilings, not estimates of the provider's remaining quota.
+const MAX_OBSERVATIONS: u64 = 3_000;
+const MAX_MUTATIONS: u64 = 900;
+
+/// Price a fresh draft at the most recent double observation's cost, retaining hard per-call caps.
+fn stage_budget(assets: u64, preflight_reads: u64, used: u64) -> Result<()> {
+    require(
+        assets < MAX_MUTATIONS && preflight_reads > 0 && preflight_reads <= MAX_OBSERVATIONS,
+        "publication-stage-budget-exhausted",
+    )?;
+    // Empty draft listing; initial snapshot, one per upload and two bracketing served bytes.
+    let snapshot = 2 + assets / 100;
+    let reads = 1 + (assets + 3) * snapshot + assets * (preflight_reads + 1);
+    require(
+        reads <= MAX_OBSERVATIONS.saturating_sub(used),
+        "publication-stage-budget-exhausted",
+    )
+}
+
+enum Credential {
+    Home(PathBuf),
+    Token(OsString),
+}
+
+struct Writer {
+    credential: Credential,
+    deployment_id: u64,
+    mutations: AtomicU64,
+}
+
 /// Qualified native client with fixed GitHub authority and opaque existing authentication.
 pub struct NativeGithub {
     workspace: tempfile::TempDir,
@@ -69,26 +100,37 @@ pub struct NativeGithub {
     root: PathBuf,
     root_identity: ByteIdentity,
     repository: String,
-    token: Option<OsString>,
-    owner_home: Option<PathBuf>,
+    observer: Credential,
+    observations: AtomicU64,
+    preflight_reads: u64,
+    writer: Option<Writer>,
     repository_id: u64,
     owner_id: u64,
 }
 impl NativeGithub {
-    /// Open the protected job's existing token only after approved policy and native bytes are authenticated.
-    /// Tokens are never returned, serialized, printed, accepted as method arguments or used for subprocess discovery.
+    /// Bind a protected job's mutation token and original deployment to an independently configured observer.
     pub fn open(
         executable: &Path,
         trusted_release_root: &Path,
         policy: &TrustedPublicationPolicy,
+        observer_home: &Path,
+        deployment_id: u64,
     ) -> Result<Self> {
-        let mut client = Self::qualified(executable, trusted_release_root, policy)?;
-        client.token = Some(
-            std::env::var_os("GH_TOKEN")
-                .or_else(|| std::env::var_os("GITHUB_TOKEN"))
-                .filter(|v| !v.is_empty() && v.len() <= 65536)
-                .ok_or_else(|| Error::Invalid("publication-authentication-unavailable".into()))?,
-        );
+        require(
+            deployment_id > 0 && deployment_id <= i64::MAX as u64,
+            "publication-deployment-id",
+        )?;
+        let mut client =
+            Self::open_owner_read_only(executable, trusted_release_root, policy, observer_home)?;
+        let token = std::env::var_os("GH_TOKEN")
+            .or_else(|| std::env::var_os("GITHUB_TOKEN"))
+            .filter(|v| !v.is_empty() && v.len() <= 65536)
+            .ok_or_else(|| Error::Invalid("publication-authentication-unavailable".into()))?;
+        client.writer = Some(Writer {
+            credential: Credential::Token(token),
+            deployment_id,
+            mutations: AtomicU64::new(0),
+        });
         Ok(client)
     }
     /// Use existing owner CLI configuration for GET-only qualification; this client rejects every provider write.
@@ -98,21 +140,11 @@ impl NativeGithub {
         policy: &TrustedPublicationPolicy,
         owner_home: &Path,
     ) -> Result<Self> {
-        let mut client = Self::qualified(executable, trusted_release_root, policy)?;
+        policy.validate(now()?)?;
         require(
-            fs::symlink_metadata(owner_home)?.is_dir() && owner_home.is_absolute(),
+            owner_home.is_absolute() && fs::symlink_metadata(owner_home)?.is_dir(),
             "publication-owner-home-type",
         )?;
-        client.owner_home = Some(owner_home.to_owned());
-        Ok(client)
-    }
-    /// Snapshot and authenticate the fixed official executable and independently approved release-specific root.
-    fn qualified(
-        executable: &Path,
-        root: &Path,
-        policy: &TrustedPublicationPolicy,
-    ) -> Result<Self> {
-        policy.validate(now()?)?;
         let workspace = private_workspace("armorer-native-publication-")?;
         let native = workspace.path().join("gh");
         require(
@@ -124,7 +156,8 @@ impl NativeGithub {
         io::readonly(&native, true)?;
         let root_copy = workspace.path().join("trusted-root.jsonl");
         require(
-            io::snapshot(root, &root_copy, io::MAX_ROOT)? == policy.policy.release_attestation_root,
+            io::snapshot(trusted_release_root, &root_copy, io::MAX_ROOT)?
+                == policy.policy.release_attestation_root,
             "publication-root-substitution",
         )?;
         io::readonly(&root_copy, false)?;
@@ -135,8 +168,10 @@ impl NativeGithub {
             root: root_copy,
             root_identity: policy.policy.release_attestation_root.clone(),
             repository: policy.policy.controller_workflow.repository.clone(),
-            token: None,
-            owner_home: None,
+            observer: Credential::Home(owner_home.to_owned()),
+            observations: AtomicU64::new(0),
+            preflight_reads: 0,
+            writer: None,
             repository_id: policy.policy.repository_id,
             owner_id: policy.policy.owner_id,
         })
@@ -158,24 +193,13 @@ impl NativeGithub {
     pub(super) fn repository(&self) -> &str {
         &self.repository
     }
-    /// Execute a fixed native operation with a cleared environment, closed stdin and bounded redacted streams.
-    fn command(&self, args: &[String], stdout: usize) -> Result<(bool, Vec<u8>)> {
-        require(
-            io::identity(&self.executable, io::MAX_VERIFIER)?
-                == sigstore::qualified_native_verifier()?
-                && io::identity(&self.root, io::MAX_ROOT)? == self.root_identity,
-            "publication-native-snapshot-changed",
-        )?;
+    /// Build a cleared child environment from exactly one credential, never ambient job settings.
+    fn child(&self, credential: &Credential) -> Command {
         let mut command = Command::new(&self.executable);
         command
-            .args(args)
             .env_clear()
             .current_dir(self.workspace.path())
             .stdin(Stdio::null())
-            .env(
-                "HOME",
-                self.owner_home.as_deref().unwrap_or(self.workspace.path()),
-            )
             .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .env("GH_HOST", "github.com")
             .env("GH_PROMPT_DISABLED", "1")
@@ -183,19 +207,62 @@ impl NativeGithub {
             .env("GH_NO_EXTENSION_UPDATE_NOTIFIER", "1")
             .env("NO_COLOR", "1")
             .env("LANG", "C.UTF-8");
-        if let Some(token) = &self.token {
-            command
+        match credential {
+            Credential::Home(home) => command.env("HOME", home),
+            Credential::Token(token) => command
+                .env("HOME", self.workspace.path())
                 .env("GH_TOKEN", token)
-                .env("GH_CONFIG_DIR", self.workspace.path().join("config"));
-        }
-        sigstore::run_process_status(
-            command,
-            Limits {
-                stdout,
-                stderr: 65536,
-                timeout: Duration::from_secs(120),
-            },
+                .env("GH_CONFIG_DIR", self.workspace.path().join("config")),
+        };
+        command
+    }
+    /// Every observation, including binary downloads and release verification, uses the observer.
+    fn observer_command(&self) -> Result<Command> {
+        require(
+            self.observations.fetch_add(1, Ordering::Relaxed) < MAX_OBSERVATIONS,
+            "publication-observation-budget-exhausted",
+        )?;
+        Ok(self.child(&self.observer))
+    }
+    /// Reject read-only clients and non-mutations before preparing any request body.
+    fn writer_command(&self, method: &str) -> Result<Command> {
+        let writer = self
+            .writer
+            .as_ref()
+            .ok_or_else(|| Error::Invalid("read-only-publication-client".into()))?;
+        require(
+            matches!(method, "POST" | "PATCH"),
+            "publication-mutation-method",
+        )?;
+        require(
+            writer.mutations.fetch_add(1, Ordering::Relaxed) < MAX_MUTATIONS,
+            "publication-mutation-budget-exhausted",
+        )?;
+        Ok(self.child(&writer.credential))
+    }
+    /// Recheck both independent snapshots after request preparation, before spawning the native child.
+    fn check_snapshots(&self) -> Result<()> {
+        require(
+            io::identity(&self.executable, io::MAX_VERIFIER)?
+                == sigstore::qualified_native_verifier()?
+                && io::identity(&self.root, io::MAX_ROOT)? == self.root_identity,
+            "publication-native-snapshot-changed",
         )
+    }
+    /// Execute a fixed read-only native operation with bounded redacted streams.
+    fn command(&self, args: &[String], stdout: usize) -> Result<(bool, Vec<u8>)> {
+        let mut command = self.observer_command()?;
+        command.args(args);
+        self.check_snapshots()?;
+        sigstore::run_process_status(command, Self::limits(stdout))
+    }
+    /// Native reads and mutations use identical time and diagnostic bounds.
+    fn limits(stdout: usize) -> Limits {
+        Limits {
+            stdout,
+            stderr: 65536,
+            timeout: Duration::from_secs(120),
+        }
     }
     /// Request only a compiled repository route, never a caller URL or a provider-returned upload URL.
     fn response(&self, suffix: &str) -> Result<Response> {
@@ -521,6 +588,7 @@ impl NativeGithub {
         let env = &policy.policy.publish_environment;
         let run = &release.plan.inputs.run;
         let expected = DeploymentExpectation {
+            deployment_id: self.writer.as_ref().map(|writer| writer.deployment_id),
             run_id: run.id,
             run_attempt: run.attempt,
             source_commit: &release.plan.inputs.source.commit,
@@ -585,9 +653,7 @@ impl NativeGithub {
             if deployment["environment"].as_str() != Some(env.as_str()) {
                 continue;
             }
-            let Some(id) = deployment["id"].as_u64().filter(|id| *id > 0) else {
-                continue;
-            };
+            let id = provider_id(deployment).ok_or(Error::Json)?;
             let response =
                 self.response(&format!("deployments/{id}/statuses?per_page=100&page=1"))?;
             report.evidence.insert(
@@ -599,12 +665,7 @@ impl NativeGithub {
                 require(statuses.len() <= 100, "publication-page-size")?;
                 // A full page may hide a newer status; fail closed rather than guess the latest.
                 status_truncated |= statuses.len() == 100;
-                let latest = statuses
-                    .iter()
-                    .max_by_key(|status| status["id"].as_u64().unwrap_or(0))
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                latest_status_map.insert(id, latest);
+                latest_status_map.insert(id, latest_status(statuses)?);
             } else {
                 // Min keeps the aggregate independent of provider iteration order across the two checks.
                 status_unavailable =
@@ -637,13 +698,28 @@ impl NativeGithub {
         Ok(())
     }
     /// Issue only compiled create/upload/publish operations, after the controller's private approval/gate boundary.
-    fn write(&self, method: &str, endpoint: String, body: &[u8], binary: bool) -> Result<Vec<u8>> {
-        require(
-            self.token.is_some() && self.owner_home.is_none(),
-            "read-only-publication-client",
-        )?;
+    fn write(
+        &self,
+        method: &str,
+        endpoint: String,
+        body: &[u8],
+        binary: bool,
+        guard: &WriteGuard<'_>,
+    ) -> Result<Vec<u8>> {
         let mut input = tempfile::NamedTempFile::new_in(self.workspace.path())?;
         input.write_all(body)?;
+        self.write_input(method, endpoint, input, binary, guard)
+    }
+
+    fn write_input(
+        &self,
+        method: &str,
+        endpoint: String,
+        input: tempfile::NamedTempFile,
+        binary: bool,
+        guard: &WriteGuard<'_>,
+    ) -> Result<Vec<u8>> {
+        let mut command = self.writer_command(method)?;
         input.as_file().sync_all()?;
         let args = vec![
             "api".into(),
@@ -661,7 +737,11 @@ impl NativeGithub {
             "-H".into(),
             "X-GitHub-Api-Version: 2026-03-10".into(),
         ];
-        let (success, bytes) = self.command(&args, 4 * 1024 * 1024)?;
+        command.args(args);
+        self.check_snapshots()?;
+        guard.validate()?;
+        let (success, bytes) =
+            sigstore::run_process_status(command, Self::limits(4 * 1024 * 1024))?;
         require(success, "publication-write-outcome-ambiguous")?;
         Ok(bytes)
     }
@@ -694,14 +774,20 @@ impl Backend for NativeGithub {
         release: &FrozenRelease,
         policy: &TrustedPublicationPolicy,
     ) -> Result<CapabilityReport> {
-        let mut report = self.observe_capabilities(policy)?;
-        self.source_gates(release, policy, &mut report)?;
-        let mut after = self.observe_capabilities(policy)?;
-        self.source_gates(release, policy, &mut after)?;
+        let observe = || -> Result<CapabilityReport> {
+            policy.validate(now()?)?;
+            let mut report = self.capability_snapshot(policy)?;
+            self.source_gates(release, policy, &mut report)?;
+            Ok(report)
+        };
+        let before = self.observations.load(Ordering::Relaxed);
+        let report = observe()?;
+        let after = observe()?;
         require(
             report.gates == after.gates && report.evidence == after.evidence,
             "publication-prerequisites-changed",
         )?;
+        self.preflight_reads = self.observations.load(Ordering::Relaxed) - before;
         Ok(after)
     }
     /// Refuse every existing release for a tag unless a matching protected journal already owns its exact ID.
@@ -717,28 +803,46 @@ impl Backend for NativeGithub {
         self.parse_release(&self.get(&format!("releases/{id}"))?)
     }
     /// Create a draft for an already existing verified tag with a fixed ownership marker and source commit.
-    fn create(&mut self, release: &FrozenRelease, body: &str) -> Result<RemoteRelease> {
+    fn create(
+        &mut self,
+        release: &FrozenRelease,
+        body: &str,
+        guard: &WriteGuard<'_>,
+    ) -> Result<RemoteRelease> {
+        stage_budget(
+            release.plan.assets.len() as u64,
+            self.preflight_reads,
+            self.observations.load(Ordering::Relaxed),
+        )?;
         let bytes = self.write("POST", format!("repos/{}/releases", self.repository), &serde_json::to_vec(&json!({"tag_name":release.plan.tag,
             "target_commitish":release.plan.inputs.source.commit, "name":release.plan.tag, "body":body, "draft":true,
-            "prerelease":false, "generate_release_notes":false, "make_latest":"false"})).map_err(|_| Error::Json)?, false)?;
+            "prerelease":false, "generate_release_notes":false, "make_latest":"false"})).map_err(|_| Error::Json)?, false, guard)?;
         self.parse_release(&io::parse::<Value>(&bytes)?)
     }
     /// Upload a frozen file through the fixed upload authority; never use clobber, provider URLs or deletion.
-    fn upload(&mut self, id: u64, name: &str, path: &Path) -> Result<RemoteAsset> {
+    fn upload(
+        &mut self,
+        id: u64,
+        name: &str,
+        path: &Path,
+        guard: &WriteGuard<'_>,
+    ) -> Result<RemoteAsset> {
         require(asset_name(name) && id > 0, "publication-upload-route")?;
-        let bytes = io::read_bounded(path, 1024 * 1024 * 1024)?;
-        let result = self.write(
+        let mut input = tempfile::NamedTempFile::new_in(self.workspace.path())?;
+        let identity = io::stream_into(path, 1024 * 1024 * 1024, input.as_file_mut())?;
+        let result = self.write_input(
             "POST",
             format!(
                 "https://uploads.github.com/repos/{}/releases/{id}/assets?name={name}",
                 self.repository
             ),
-            &bytes,
+            input,
             true,
+            guard,
         )?;
         let asset = parse_asset(&io::parse::<Value>(&result)?)?;
         require(
-            asset.name == name && asset.bytes == ByteIdentity::from_bytes(&bytes),
+            asset.name == name && asset.bytes == identity,
             "publication-upload-result-substitution",
         )?;
         Ok(asset)
@@ -761,12 +865,13 @@ impl Backend for NativeGithub {
         Ok(bytes)
     }
     /// Publish only an existing journal-owned ID; never create a tag or replace release assets.
-    fn publish(&mut self, id: u64) -> Result<()> {
+    fn publish(&mut self, id: u64, guard: &WriteGuard<'_>) -> Result<()> {
         self.write(
             "PATCH",
             format!("repos/{}/releases/{id}", self.repository),
             b"{\"draft\":false,\"make_latest\":\"false\"}",
             false,
+            guard,
         )?;
         Ok(())
     }
@@ -886,6 +991,34 @@ fn unavailable(status: u16) -> GateState {
     }
 }
 
+/// Deployment and status IDs must be positive integers in the controller's provider ID range.
+fn provider_id(row: &Value) -> Option<u64> {
+    row["id"]
+        .as_u64()
+        .filter(|&id| id > 0 && id <= i64::MAX as u64)
+}
+
+/// Invalid or tied status IDs make the newest state ambiguous, even if one entry appears active.
+fn latest_status(statuses: Vec<Value>) -> Result<Value> {
+    let mut seen = BTreeSet::new();
+    let mut latest = Value::Null;
+    let mut newest = 0;
+    for status in statuses {
+        let id = provider_id(&status).ok_or(Error::Json)?;
+        require(seen.insert(id), "publication-duplicate-deployment-status")?;
+        if id > newest {
+            latest = status;
+            newest = id;
+        }
+    }
+    Ok(latest)
+}
+
+/// Require the pinned controller bot on both the deployment and its current status.
+fn actions_bot(row: &Value) -> bool {
+    row["creator"]["login"] == "github-actions[bot]" && row["creator"]["type"] == "Bot"
+}
+
 /// Deployment status states that no longer hold the environment; anything else is still active.
 fn terminal_deployment_status(state: &str) -> bool {
     matches!(state, "error" | "failure" | "inactive" | "success")
@@ -893,6 +1026,7 @@ fn terminal_deployment_status(state: &str) -> bool {
 
 /// Independent frozen-release and policy expectations; provider records never supply these.
 pub(super) struct DeploymentExpectation<'a> {
+    pub(super) deployment_id: Option<u64>,
     pub(super) run_id: u64,
     pub(super) run_attempt: u64,
     pub(super) source_commit: &'a str,
@@ -938,6 +1072,38 @@ pub(super) fn finalize_deployment_gates(
     (enforcement, serialization)
 }
 
+/// Other jobs may have reviews on this run. Exactly one review may reference the publish environment.
+fn approved_for_environment(approvals: &[Value], expected: &DeploymentExpectation<'_>) -> bool {
+    let mut approved = false;
+    for entry in approvals {
+        let Some(environments) = entry["environments"].as_array() else {
+            return false;
+        };
+        for environment in environments {
+            let by_id = environment["id"].as_u64() == Some(expected.environment_id);
+            let by_name = environment["name"].as_str() == Some(expected.environment);
+            if !by_id && !by_name {
+                continue;
+            }
+            let Some(id) = entry["user"]["id"].as_u64() else {
+                return false;
+            };
+            if approved
+                || !by_id
+                || !by_name
+                || entry["state"] != "approved"
+                || !expected.approvers.contains(&id)
+                || Some(id) == expected.actor
+                || Some(id) == expected.triggering_actor
+            {
+                return false;
+            }
+            approved = true;
+        }
+    }
+    approved
+}
+
 /// Pure deployment gate decision over already-fetched observations; no I/O. The trusted pinned
 /// controller writes one attempt-bound deployment before any publication write; the adapter only
 /// confirms it is the sole active deployment for the environment and independently approved by a
@@ -950,70 +1116,62 @@ pub(super) fn deployment_gate_states(
     approvals: &[Value],
     expected: &DeploymentExpectation<'_>,
 ) -> (GateState, GateState) {
-    // Fail closed beyond the bounded listing window; pagination is also capped at the I/O layer.
-    if deployments.len() > 100 {
-        return (GateState::Unknown, GateState::Unknown);
+    let unknown = (GateState::Unknown, GateState::Unknown);
+    // Inspection can confirm an empty second page; mutations require the controller's single partial page.
+    if deployments.len() > 100 || (expected.deployment_id.is_some() && deployments.len() == 100) {
+        return unknown;
     }
-    let mut bound: Option<u64> = None;
-    let mut bound_count = 0usize;
+    let mut bound = false;
+    let mut seen = BTreeSet::new();
     let mut active_count = 0usize;
     for deployment in deployments {
-        if deployment["environment"].as_str() != Some(expected.environment) {
-            continue;
-        }
-        let Some(id) = deployment["id"].as_u64().filter(|id| *id > 0) else {
-            continue;
+        let Some(id) = provider_id(deployment) else {
+            return unknown;
         };
-        let latest = latest_status_map.get(&id).cloned().unwrap_or(Value::Null);
+        if !seen.insert(id) || deployment["environment"].as_str() != Some(expected.environment) {
+            return unknown;
+        }
+        let latest = latest_status_map.get(&id);
         // A deployment without any observed status still holds the environment; absence is active.
-        let active = latest["state"]
-            .as_str()
-            .is_none_or(|state| !terminal_deployment_status(state));
-        if active {
+        if latest
+            .and_then(|row| row["state"].as_str())
+            .is_none_or(|state| !terminal_deployment_status(state))
+        {
             active_count += 1;
         }
         let payload = &deployment["payload"];
-        let binds = deployment["sha"].as_str() == Some(expected.source_commit)
-            && deployment["creator"]["login"].as_str() == Some("github-actions[bot]")
-            && payload["armorer_run_id"].as_u64() == Some(expected.run_id)
-            && payload["armorer_run_attempt"].as_u64() == Some(expected.run_attempt)
-            && payload["armorer_source_commit"].as_str() == Some(expected.source_commit);
-        if binds {
-            bound_count += 1;
-            bound = Some(id);
+        let Some(fields) = payload.as_object() else {
+            return unknown;
+        };
+        if payload["armorer_run_id"].as_u64() != Some(expected.run_id) {
+            continue;
         }
+        let Some(latest) = latest else { return unknown };
+        // No second binding for this run, even if a previous attempt was marked terminal.
+        if bound
+            || expected.deployment_id.is_some_and(|owned| owned != id)
+            || deployment["sha"].as_str() != Some(expected.source_commit)
+            || !actions_bot(deployment)
+            || fields.len() != 3
+            || payload["armorer_run_attempt"].as_u64() != Some(expected.run_attempt)
+            || payload["armorer_source_commit"].as_str() != Some(expected.source_commit)
+            || provider_id(latest).is_none()
+            || latest["state"] != "in_progress"
+            || !actions_bot(latest)
+        {
+            return unknown;
+        }
+        bound = true;
     }
-    let Some(bound_id) = bound else {
-        return (GateState::Unknown, GateState::Unknown);
-    };
-    if bound_count != 1 {
-        return (GateState::Unknown, GateState::Unknown);
+    if !bound {
+        return unknown;
     }
-    let bound_active = latest_status_map
-        .get(&bound_id)
-        .and_then(|latest| latest["state"].as_str())
-        .is_some_and(|state| !terminal_deployment_status(state));
-    let serialization = if active_count == 1 && bound_active {
+    let serialization = if active_count == 1 {
         GateState::Enforced
     } else {
         GateState::Unknown
     };
-    let approved = approvals.iter().any(|entry| {
-        entry["state"].as_str() == Some("approved")
-            && entry["environments"]
-                .as_array()
-                .is_some_and(|environments| {
-                    environments.iter().any(|environment| {
-                        environment["id"].as_u64() == Some(expected.environment_id)
-                    })
-                })
-            && entry["user"]["id"].as_u64().is_some_and(|id| {
-                expected.approvers.contains(&id)
-                    && Some(id) != expected.actor
-                    && Some(id) != expected.triggering_actor
-            })
-    });
-    let enforcement = if bound_active && approved {
+    let enforcement = if approved_for_environment(approvals, expected) {
         GateState::Enforced
     } else {
         GateState::Unknown
@@ -1247,6 +1405,29 @@ mod tests {
             assert!(check(&value, &frozen, &served).is_err());
         }
     }
+    #[cfg(unix)]
+    #[test]
+    fn streamed_upload_identity_matches_buffered_identity_and_size_gate() {
+        let work = private_workspace("armorer-upload-stream-").unwrap();
+        let asset = work.path().join("asset.bin");
+        let block = 64 * 1024;
+        for size in [block, 2 * block, 2 * block + 1] {
+            let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            fs::write(&asset, &bytes).unwrap();
+            let mut input = tempfile::NamedTempFile::new_in(work.path()).unwrap();
+            let identity = io::stream_into(&asset, size, input.as_file_mut()).unwrap();
+            input.as_file().sync_all().unwrap();
+            assert_eq!(identity, ByteIdentity::from_bytes(&bytes));
+            assert_eq!(fs::read(input.path()).unwrap(), bytes);
+            let mut rejected = tempfile::NamedTempFile::new_in(work.path()).unwrap();
+            let error = io::stream_into(&asset, size - 1, rejected.as_file_mut()).unwrap_err();
+            assert!(
+                matches!(error, Error::Invalid(code) if code == "verification-input-type-or-size")
+            );
+            assert_eq!(rejected.as_file().metadata().unwrap().len(), 0);
+        }
+    }
+
     #[test]
     /// Exit status or an unsigned lookalike statement cannot substitute for verified result, SAN and timestamps.
     fn missing_crypto_result_wrong_san_and_unsigned_result_rejected() {
@@ -1266,10 +1447,151 @@ mod tests {
         }
     }
     #[test]
+    /// Inspect the child environments without invoking a provider or reading ambient credentials.
+    fn observer_and_mutations_have_disjoint_authentication_and_budgets() {
+        let workspace = private_workspace("armorer-offline-auth-").unwrap();
+        let home = workspace.path().join("observer");
+        let mut client = NativeGithub {
+            executable: workspace.path().join("gh"),
+            root: workspace.path().join("root"),
+            root_identity: ByteIdentity::from_bytes(b"root"),
+            repository: "owner/repo".into(),
+            observer: Credential::Home(home.clone()),
+            observations: AtomicU64::new(MAX_OBSERVATIONS - 1),
+            preflight_reads: 0,
+            writer: None,
+            repository_id: 1,
+            owner_id: 2,
+            workspace,
+        };
+        for method in ["POST", "PATCH"] {
+            assert!(client.writer_command(method).is_err());
+        }
+        client.writer = Some(Writer {
+            credential: Credential::Token("inert-marker".into()),
+            deployment_id: 7,
+            mutations: AtomicU64::new(MAX_MUTATIONS - 1),
+        });
+        let read = client.observer_command().unwrap();
+        let env: BTreeMap<_, _> = read.get_envs().collect();
+        assert_eq!(env[std::ffi::OsStr::new("HOME")], Some(home.as_os_str()));
+        for name in ["GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR"] {
+            assert!(!env.contains_key(std::ffi::OsStr::new(name)));
+        }
+        assert!(client.observer_command().is_err());
+        assert!(client.writer_command("GET").is_err());
+        let write = client.writer_command("PATCH").unwrap();
+        let env: BTreeMap<_, _> = write.get_envs().collect();
+        assert_eq!(
+            env[std::ffi::OsStr::new("HOME")],
+            Some(client.workspace.path().as_os_str())
+        );
+        assert_eq!(
+            env[std::ffi::OsStr::new("GH_CONFIG_DIR")],
+            Some(client.workspace.path().join("config").as_os_str())
+        );
+        assert_eq!(
+            env[std::ffi::OsStr::new("GH_TOKEN")],
+            Some(std::ffi::OsStr::new("inert-marker"))
+        );
+        assert!(client.writer_command("POST").is_err());
+    }
+
+    #[test]
+    fn draft_admission_prices_history_and_full_asset_pages_before_writing() {
+        assert!(stage_budget(28, 30, 61).is_ok());
+        assert!(stage_budget(28, 110, 221).is_err());
+        assert!(stage_budget(110, 26, 53).is_err());
+        // 100 assets need a second page even when it is empty.
+        assert!(stage_budget(100, 24, 190).is_ok());
+        assert!(stage_budget(100, 24, 191).is_err());
+    }
+
+    #[test]
+    /// The newest status wins independently of provider order; malformed and conflicting IDs cannot be ignored.
+    fn latest_deployment_status_rejects_ambiguous_order() {
+        let active = json!({"id":8,"state":"in_progress"});
+        let closed = json!({"id":9,"state":"inactive"});
+        assert_eq!(
+            latest_status(vec![closed.clone(), active.clone()]).unwrap(),
+            closed
+        );
+        for other in [
+            json!({"state":"inactive"}),
+            json!({"id":8,"state":"inactive"}),
+            json!({"id":0,"state":"inactive"}),
+        ] {
+            assert!(latest_status(vec![active.clone(), other]).is_err());
+        }
+    }
+
+    #[test]
+    /// A replacement with an identical attempt payload, a pending lease or a forged status is not ownership.
+    fn mutations_require_original_deployment_and_bot_in_progress_status() {
+        let approvers = BTreeSet::from([9]);
+        let expected = DeploymentExpectation {
+            deployment_id: Some(11),
+            run_id: 1,
+            run_attempt: 1,
+            source_commit: "a",
+            environment: "publish",
+            environment_id: 7,
+            approvers: &approvers,
+            actor: Some(1),
+            triggering_actor: Some(1),
+        };
+        let bot = json!({"login":"github-actions[bot]","type":"Bot"});
+        let active = json!({"id":10,"state":"in_progress","creator":bot});
+        let approval =
+            json!({"state":"approved","environments":[{"id":7,"name":"publish"}],"user":{"id":9}});
+        let decide = |id: u64, status: &Value, approvals: &[Value]| {
+            let bound = json!({"id":id,"environment":"publish","sha":"a","creator":bot,
+                "payload":{"armorer_run_id":1,"armorer_run_attempt":1,"armorer_source_commit":"a"}});
+            deployment_gate_states(
+                &[bound],
+                &BTreeMap::from([(id, status.clone())]),
+                approvals,
+                &expected,
+            )
+        };
+        let approved = std::slice::from_ref(&approval);
+        let blocked = (GateState::Unknown, GateState::Unknown);
+        assert_eq!(decide(12, &active, approved), blocked);
+        for status in [
+            json!({"id":10,"state":"in_progress"}),
+            json!({"id":10,"state":"in_progress","creator":{"login":"human","type":"Bot"}}),
+            json!({"id":10,"state":"in_progress","creator":{"login":"github-actions[bot]","type":"User"}}),
+            json!({"id":10,"state":"queued","creator":bot}),
+            json!({"id":10,"state":"pending","creator":bot}),
+            json!({"id":10,"state":"unrecognized","creator":bot}),
+        ] {
+            assert_eq!(decide(11, &status, approved), blocked);
+        }
+        let signing =
+            json!({"state":"approved","environments":[{"id":6,"name":"signing"}],"user":{"id":9}});
+        assert_eq!(
+            decide(11, &active, &[signing, approval.clone()]),
+            (GateState::Enforced, GateState::Enforced)
+        );
+        for conflict in [
+            json!({"state":"rejected","environments":[{"id":7,"name":"publish"}]}),
+            json!({"state":"approved","environments":[{"id":6,"name":"publish"}]}),
+            json!({"state":"approved","environments":[{"id":7,"name":"other"}]}),
+            approval.clone(),
+        ] {
+            assert_eq!(
+                decide(11, &active, &[approval.clone(), conflict]),
+                (GateState::Unknown, GateState::Enforced)
+            );
+        }
+    }
+
+    #[test]
     /// A deployment with no observed status still holds the environment; absence never means inactive.
     fn statusless_deployments_count_as_active_for_serialization() {
         let approvers = BTreeSet::from([9]);
         let expected = DeploymentExpectation {
+            deployment_id: None,
             run_id: 1,
             run_attempt: 1,
             source_commit: "a",
@@ -1280,12 +1602,12 @@ mod tests {
             triggering_actor: Some(1),
         };
         let bound = json!({"id":1,"environment":"publish","sha":"a",
-            "creator":{"login":"github-actions[bot]"},
+            "creator":{"login":"github-actions[bot]","type":"Bot"},
             "payload":{"armorer_run_id":1,"armorer_run_attempt":1,"armorer_source_commit":"a"}});
         let competing =
             json!({"id":2,"environment":"publish","sha":"b","creator":{"login":"x"},"payload":{}});
-        let active = json!({"id":10,"state":"in_progress"});
-        let approvals = json!([{"state":"approved","environments":[{"id":7}],"user":{"id":9}}]);
+        let active = json!({"id":10,"state":"in_progress","creator":{"login":"github-actions[bot]","type":"Bot"}});
+        let approvals = json!([{"state":"approved","environments":[{"id":7,"name":"publish"}],"user":{"id":9}}]);
         let approvals = approvals.as_array().unwrap();
         // Competing deployment without any status must block serialization, not vanish from the count.
         let statuses = BTreeMap::from([(1, active.clone())]);
@@ -1470,17 +1792,10 @@ mod tests {
             NativeGithub::open_owner_read_only(&executable, &root, &policy, &owner).unwrap();
         // This guard precedes process startup, even when a workflow token exists in
         // the parent. No POST/PATCH reaches GitHub through this read-only client.
-        for (method, route) in [
-            ("POST", "repos/brianluby/armorer/releases"),
-            (
-                "POST",
-                "https://uploads.github.com/repos/brianluby/armorer/releases/1/assets?name=inert",
-            ),
-            ("PATCH", "repos/brianluby/armorer/releases/1"),
-        ] {
+        for method in ["POST", "PATCH"] {
             assert!(
                 readonly
-                    .write(method, route.into(), b"{}", false)
+                    .writer_command(method)
                     .unwrap_err()
                     .to_string()
                     .contains("read-only-publication-client")
@@ -1513,14 +1828,11 @@ mod tests {
                     "the test policy expired before the observation attempts finished"
                 );
                 // A new client, workspace and observation state for every attempt.
-                let observer = if std::env::var_os("GH_TOKEN")
-                    .or_else(|| std::env::var_os("GITHUB_TOKEN"))
-                    .is_some()
-                {
-                    NativeGithub::open(&executable, &root, &policy)?
-                } else {
-                    NativeGithub::open_owner_read_only(&executable, &root, &policy, &owner)?
-                };
+                let mut observer = NativeGithub::open_owner_read_only(&executable, &root, &policy, &owner)?;
+                // The qualification job supplies contents:read instead of a configured owner home.
+                if let Some(token) = std::env::var_os("GH_TOKEN").or_else(|| std::env::var_os("GITHUB_TOKEN")) {
+                    observer.observer = Credential::Token(token);
+                }
                 // Fixed GETs alone are executed. Their unavailable states are retained,
                 // and required attempt/serialization gates remain unproven regardless
                 // of the current repository settings or the test policy's claims.

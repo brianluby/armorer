@@ -64,14 +64,14 @@ Do not replace published bytes under the same version.
 
 Keep the downloaded set in `release`, separate from an independently controlled
 `trusted` directory containing `armorer.toml`, `armorer.lock`, `Cargo.lock`,
-`catalog.json`, `verification-policy.json` and `armorer-verification-context-v3.json`.
+`catalog.json`, `verification-policy.json` and `armorer-verification-context-v4.json`.
 Obtain `context_sha` (the approved context SHA-256), qualified executable paths
 and the approved root from the independent reviewer, never from the offered set.
 Check source, signer pins, run/attempt and both target selections against the review.
 
 ```sh
 armorer verify-release --directory "$release" --trusted-inputs "$trusted" \
-  --context-kind native-v3 --expect-context-sha256 "$context_sha" \
+  --context-kind native-v4 --expect-context-sha256 "$context_sha" \
   --gh "$gh_path" --trusted-root "$root_json" --cyclonedx "$cyclonedx_path"
 ```
 
@@ -89,7 +89,7 @@ trials before release. These notes establish none of those [gates](release-readi
 
 ## Compatibility
 
-`armorer schema NAME` exports these 26 [structural contracts](../schemas/).
+`armorer schema NAME` exports these 30 [structural contracts](../schemas/).
 Use the literal names below; catalog revisions are not schema versions.
 
 | Version | Names |
@@ -98,13 +98,15 @@ Use the literal names below; catalog revisions are not schema versions.
 | v1 | `artifact-evidence`, `evidence-requirements`, `release-inventory`, `verification-policy`, `release-inputs-manifest` |
 | v1 | `capability-config`, `capability-observation`, `catalog`, `runtime-distribution-v1` |
 | v1 | `lifecycle-record`, `github-receipt`, `registry-receipt`, `publish-set`, `publication-policy`, `publication-plan`, `publication-approval` |
-| v2 | `bootstrap-plan`, `cargo-graph-v2`, `native-catalog-v2` |
-| v3 | `verification-context-v3` |
+| v2 | `bootstrap-plan`, `cargo-graph-v2`, `native-catalog-v2`, `runtime-distribution-v2`, `release-inputs-manifest-v2` |
+| v3 | `verification-context-v3`, `native-catalog-v3` |
+| v4 | `verification-context-v4` |
 
 The Rust library is public. [ADR 0016](adr/0016-library-is-a-supported-public-api.md)
-defines the approved reduction; the [inventory](public-api-inventory.md) still
-records the pre-migration surface. The [support policy](support-policy-draft.md)
+defines the approved reduction; see the [current inventory](public-api-inventory.md).
+The [support policy](support-policy-draft.md)
 covers only the latest stable patch of each stream's current released minor.
-Before tagging, update this list after the API migration and independent
-qualification of [native-v4](adr/0020-linux-runtime-alternative.md). The current
-commands and schemas describe the implemented reader, not that future edition.
+The supported library retains local operations, public documents and offline
+proofs. Provider writes are CLI-only. Match `Error` with a wildcard and use
+`code()` for stable categories. The [native-v4 reader](adr/0020-linux-runtime-alternative.md)
+still needs independent hosted qualification before tagging.

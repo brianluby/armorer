@@ -1,0 +1,189 @@
+{
+  "$defs": {
+    "ByteIdentity": {
+      "additionalProperties": false,
+      "description": "An exact byte identity, independent of a filename or producer claim.",
+      "properties": {
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+          "type": "string"
+        },
+        "size": {
+          "format": "uint64",
+          "maximum": 1073741824,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sha256",
+        "size"
+      ],
+      "type": "object"
+    },
+    "RuntimeMember": {
+      "additionalProperties": false,
+      "description": "A runtime archive has exactly one bounded executable member per qualified host.",
+      "properties": {
+        "bytes": {
+          "$ref": "#/$defs/ByteIdentity"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "pattern": "^[0-9a-f]{40}$(?![\\s\\S])",
+          "type": "string"
+        },
+        "git_ref": {
+          "pattern": "^refs/(heads/[A-Za-z0-9][A-Za-z0-9_./-]{0,254}|tags/v(0|[1-9][0-9]{0,19})\\.(0|[1-9][0-9]{0,19})\\.(0|[1-9][0-9]{0,19})|pull/[1-9][0-9]{0,19}/merge)$(?![\\s\\S])",
+          "type": "string"
+        },
+        "repository": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$(?![\\s\\S])",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "commit",
+        "git_ref"
+      ],
+      "type": "object"
+    },
+    "WorkflowIdentity": {
+      "additionalProperties": false,
+      "properties": {
+        "commit": {
+          "pattern": "^[0-9a-f]{40}$(?![\\s\\S])",
+          "type": "string"
+        },
+        "path": {
+          "maxLength": 273,
+          "pattern": "^\\.github/workflows/[A-Za-z0-9][A-Za-z0-9_.-]*\\.ya?ml$(?![\\s\\S])",
+          "type": "string"
+        },
+        "repository": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$(?![\\s\\S])",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "path",
+        "commit"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Canonical two-host Linux USTAR distribution, independent of the three-host edition.",
+  "properties": {
+    "authentication_record": {
+      "$ref": "#/$defs/ByteIdentity"
+    },
+    "build_workflow": {
+      "$ref": "#/$defs/WorkflowIdentity"
+    },
+    "cargo_lock": {
+      "$ref": "#/$defs/ByteIdentity"
+    },
+    "compiler": {
+      "const": "1.95.0",
+      "type": "string"
+    },
+    "distribution": {
+      "$ref": "#/$defs/ByteIdentity",
+      "allOf": [
+        {
+          "properties": {
+            "size": {
+              "maximum": 268455936
+            }
+          }
+        }
+      ]
+    },
+    "members": {
+      "additionalProperties": false,
+      "maxProperties": 2,
+      "minProperties": 2,
+      "properties": {
+        "aarch64-unknown-linux-gnu": {
+          "$ref": "#/$defs/RuntimeMember",
+          "properties": {
+            "bytes": {
+              "properties": {
+                "size": {
+                  "maximum": 134217728,
+                  "minimum": 64
+                }
+              }
+            },
+            "name": {
+              "const": "armorer--aarch64-unknown-linux-gnu"
+            }
+          }
+        },
+        "x86_64-unknown-linux-gnu": {
+          "$ref": "#/$defs/RuntimeMember",
+          "properties": {
+            "bytes": {
+              "properties": {
+                "size": {
+                  "maximum": 134217728,
+                  "minimum": 64
+                }
+              }
+            },
+            "name": {
+              "const": "armorer--x86_64-unknown-linux-gnu"
+            }
+          }
+        }
+      },
+      "required": [
+        "x86_64-unknown-linux-gnu",
+        "aarch64-unknown-linux-gnu"
+      ],
+      "type": "object"
+    },
+    "schema_version": {
+      "format": "uint32",
+      "maximum": 2,
+      "minimum": 2,
+      "type": "integer"
+    },
+    "source": {
+      "$ref": "#/$defs/Source"
+    },
+    "version": {
+      "const": "0.1.0",
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "version",
+    "source",
+    "compiler",
+    "cargo_lock",
+    "build_workflow",
+    "authentication_record",
+    "distribution",
+    "members"
+  ],
+  "title": "RuntimeDistributionV2",
+  "type": "object"
+}

@@ -2070,7 +2070,7 @@ mod source_guard {
     /// No production code outside the owners removes, creates directories or reads managed files by path.
     #[test]
     fn path_based_mutation_stays_in_filesystem() {
-        let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut files = Vec::new();
         sources(crate_root, &crate_root.join("src"), &mut files);
         files.sort();

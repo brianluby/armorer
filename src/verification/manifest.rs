@@ -23,6 +23,16 @@ pub const MAX_MANIFEST: u64 = 64 * 1024;
 pub enum ReleaseContextKind {
     #[serde(rename = "native-v3")]
     NativeV3,
+    #[serde(rename = "native-v4")]
+    NativeV4,
+}
+
+/// Frozen catalog semantics a manifest may select; the names match `--context-kind`.
+#[derive(Deserialize, JsonSchema)]
+#[schemars(rename = "ReleaseContextKind")]
+enum ThreeHostKind {
+    #[serde(rename = "native-v3")]
+    NativeV3,
 }
 
 /// Inputs shared by `verify-release` and `publication`; one field per command-line flag.
@@ -44,6 +54,7 @@ pub struct ReleaseInputsManifest {
     #[schemars(regex(pattern = "^[0-9a-f]{64}$(?![\\s\\S])"))]
     pub expect_context_sha256: String,
     /// `--context-kind`.
+    #[schemars(with = "ThreeHostKind")]
     pub context_kind: ReleaseContextKind,
     /// `--gh`.
     #[schemars(length(min = 1))]
@@ -55,6 +66,32 @@ pub struct ReleaseInputsManifest {
     #[schemars(length(min = 1))]
     pub cyclonedx: String,
     /// Required by `publication`, ignored by `verify-release`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication: Option<PublicationManifest>,
+}
+
+/// Linux-only manifest. Layout is identical, but version and context kind must change together.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseInputsManifestV2 {
+    #[schemars(range(min = 2, max = 2))]
+    pub schema_version: u32,
+    #[schemars(extend("const" = CONTRACT))]
+    pub contract: String,
+    #[schemars(length(min = 1))]
+    pub directory: String,
+    #[schemars(length(min = 1))]
+    pub trusted_inputs: String,
+    #[schemars(regex(pattern = "^[0-9a-f]{64}$(?![\\s\\S])"))]
+    pub expect_context_sha256: String,
+    #[schemars(with = "String", extend("const" = "native-v4"))]
+    pub context_kind: ReleaseContextKind,
+    #[schemars(length(min = 1))]
+    pub gh: String,
+    #[schemars(length(min = 1))]
+    pub trusted_root: String,
+    #[schemars(length(min = 1))]
+    pub cyclonedx: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub publication: Option<PublicationManifest>,
 }
@@ -129,7 +166,10 @@ impl ReleaseInputs {
         )?;
         let parsed: ReleaseInputsManifest = io::parse(&bytes)?;
         require(
-            parsed.schema_version == 1,
+            matches!(
+                (parsed.schema_version, parsed.context_kind),
+                (1, ReleaseContextKind::NativeV3) | (2, ReleaseContextKind::NativeV4)
+            ),
             "unsupported-release-inputs-manifest-version",
         )?;
         require(

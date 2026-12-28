@@ -358,13 +358,15 @@ fn integrated_verification_commands_preserve_context_first_rejection() {
     let zero = "0".repeat(64);
     let trusted = tempfile::tempdir().unwrap();
     let unapproved = b"unapproved bytes that are deliberately not JSON";
-    fs::write(
-        trusted
-            .path()
-            .join(armorer::verification::context::FEATURE_CONTEXT_NAME),
-        unapproved,
-    )
-    .unwrap();
+    for version in [3, 4] {
+        fs::write(
+            trusted
+                .path()
+                .join(format!("armorer-verification-context-v{version}.json")),
+            unapproved,
+        )
+        .unwrap();
+    }
     let trusted_before = snapshot(trusted.path());
     let policy = tempfile::NamedTempFile::new().unwrap();
     fs::write(policy.path(), unapproved).unwrap();
@@ -394,8 +396,7 @@ fn integrated_verification_commands_preserve_context_first_rejection() {
             .unwrap();
         assert_eq!(output.status.code(), Some(2), "{kind}");
     }
-    {
-        let kind = "native-v3";
+    for kind in ["native-v3", "native-v4"] {
         let result = cli(
             root.path(),
             &[

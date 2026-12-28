@@ -1,5 +1,5 @@
 //! Whole-document validation with the exact native tool, not synthetic success output.
-use armorer::{
+use armorer_internal::{
     trust::ByteIdentity,
     verification::{
         cyclonedx::{OfflineSbomValidator, qualified_native_validator},

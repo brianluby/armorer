@@ -1,4 +1,4 @@
-use armorer::ci_policy::{parse_at, utc_day};
+use armorer_internal::ci_policy::{parse_at, utc_day};
 const POLICY: &str = "schema_version = 1\n[licenses]\nallow = [\"MIT\", \"Apache-2.0\"]\n[advisories]\nexceptions = []\n[sources]\nallow_git = []\n[bans]\nmultiple_versions = \"deny\"\ndeny = []\n";
 /// Construct explicit policy input with the selected advisory exception for semantic validation.
 fn with_exception(date: &str) -> String {

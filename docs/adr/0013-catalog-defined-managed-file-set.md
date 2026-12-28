@@ -29,8 +29,8 @@ set, and existing plans, states, journals, locks, receipts, errors and schemas
 are byte-for-byte unchanged.
 
 The test-only `bootstrap-test-wide` catalog, compiled only with
-`test-predecessor`, is `bootstrap-v2` plus one fixed file at revision 5 (formerly
-4, now reserved for `bootstrap-v4`), pinned to
+internal test support, is `bootstrap-v2` plus one fixed file at revision 6
+(revision 5 is now reserved for `bootstrap-v5`), pinned to
 a clearly fake workflow commit. Tests drive upgrade, replay, refresh, rollback,
 downgrade conflict and forged-inventory rejection through it. Production builds
 reject the ID like `bootstrap-v1`, and the development workflow asserts that.

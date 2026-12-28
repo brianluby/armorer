@@ -20,7 +20,7 @@ reformatted catalog fails authentication even if its JSON schema is valid.
 The operator must already trust the CLI source/distribution. This is trust in
 membership in that reviewed source, not Sigstore verification of the CLI or tools.
 
-The registry has three production entries. `bootstrap-v2` remains the default for
+The registry has four non-test entries. `bootstrap-v2` remains the default for
 new bootstrap, pinning workflows main
 `e5e9c0d31baff87e357046d81068b646a39a9f23`. `bootstrap-v3` is the reviewed successor
 selectable for upgrades, pinning the reviewed secret-scan hardening commit
@@ -38,6 +38,15 @@ verify supported Rust declaration fingerprints without running project generator
 Unverified external digests and synthetic identifiers still block. This pin adds
 no exception authority. Local catalog verification does not qualify hosted
 artifact collection, transport, or release provenance.
+
+`bootstrap-v5` is the explicit Linux candidate family at
+`147abef5adea80650a9fd598610d02dac7d5d77d`. Its independent policy checks
+prime all locked platforms before filtering offline checks. The v3 handoff
+builder calls CI at `7e0a3cedab0d2c7548290267c43fe21a5bff8a9e`. The separate
+protected rehearsal caller requires all three reusable jobs and the lock at
+the same family commit. Confirm the commit and its nested pins are available
+and approved before adoption. No signing or publication authority is installed
+by `upgrade`.
 
 The `bootstrap-v1` predecessor was removed from production builds before 0.1.0
 (ADR 0012); it survives only behind the `test-predecessor` feature for

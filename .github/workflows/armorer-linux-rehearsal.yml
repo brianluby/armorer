@@ -1,0 +1,29 @@
+name: Armorer Linux rehearsal
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.repository_id == '1398918200' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+    permissions:
+      contents: read
+    uses: brianluby/armorer-workflows/.github/workflows/rust-build-v3.yml@147abef5adea80650a9fd598610d02dac7d5d77d
+
+  policy:
+    if: github.repository_id == '1398918200' && github.ref == 'refs/heads/main' && github.ref_protected && github.run_attempt == '1'
+    permissions:
+      contents: read
+    uses: brianluby/armorer-workflows/.github/workflows/rust-policy-v1.yml@147abef5adea80650a9fd598610d02dac7d5d77d
+
+  linux:
+    needs: [build, policy]
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      attestations: write
+      id-token: write
+    uses: brianluby/armorer-workflows/.github/workflows/rust-release-linux-v1.yml@147abef5adea80650a9fd598610d02dac7d5d77d

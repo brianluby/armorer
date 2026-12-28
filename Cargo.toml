@@ -1,6 +1,6 @@
 [package]
 name = "armorer"
-version = "0.1.0"
+version.workspace = true
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -9,20 +9,36 @@ repository = "https://github.com/brianluby/armorer"
 readme = "README.md"
 include = ["src/**/*", "catalogs/bootstrap-tools-v1.json", "catalogs/templates/*.tmpl", "Cargo.toml", "README.md", "LICENSE"]
 
-[features]
-# ADR 0012 rule 3: catalog-to-catalog migration tests run against a test-only
-# predecessor. Production builds cannot select bootstrap-v1.
-test-predecessor = []
-# Exposes byte-level parser wrappers for the cargo-fuzz targets in fuzz/. Never enabled by default.
-fuzzing = []
+[workspace]
+members = ["internal"]
+default-members = [".", "internal"]
+resolver = "3"
 
-[dev-dependencies]
-armorer = { path = ".", features = ["test-predecessor"] }
-proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+[workspace.package]
+version = "0.1.0"
+
+[lib]
+path = "src/api.rs"
 
 [dependencies]
-base64 = "=0.23.1"
+armorer-internal = { path = "internal", version = "=0.1.0" }
 clap = { version = "=4.6.10", features = ["derive"] }
+schemars.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+armorer-internal = { path = "internal", version = "=0.1.0", features = ["test-predecessor"] }
+base64.workspace = true
+proptest.workspace = true
+semver.workspace = true
+serde.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+toml.workspace = true
+
+[workspace.dependencies]
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
+base64 = "=0.23.1"
 flate2 = { version = "=1.1.11", default-features = false, features = ["miniz_oxide"] }
 rustix = { version = "=1.1.6", default-features = false, features = ["process", "fs", "std"] }
 schemars = "=1.2.3"
@@ -40,7 +56,3 @@ unsafe_code = "forbid"
 [lints.clippy]
 all = "warn"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-core-foundation = "=0.10.1"
-security-framework = { version = "=3.7.0", default-features = false, features = ["macos-12"] }
-security-framework-sys = { version = "=2.17.0", default-features = false, features = ["macos-12"] }

@@ -1,5 +1,30 @@
 # Public API inventory of the `armorer` library crate
 
+## Supported pre-tag surface
+
+The supported crate exposes **171 non-module items**: 107 structs, 37 enums,
+26 functions and one type alias. This count follows public rustdoc re-exports
+through the implementation crate and excludes methods and fields. The previous
+221-item snapshot below predates both the reduction and the new Linux types.
+
+The [public crate root](../src/api.rs) lists the supported imports. Keep local
+bootstrap, upgrade and configuration operations, catalog loaders v2–v4, plan
+and workspace records, trust documents, manifest readers, offline proofs and
+historical verification. Versioned documents stay exhaustive. Match `Error`
+with a wildcard and use its stable `code()` categories, not message wording.
+The Linux edition adds `ReleaseExpectationsV4`, `NativeCatalogV3`,
+`RuntimeDistributionV2`, `ReleaseInputsManifestV2` and the explicit `NativeV4`
+selector. `Compatibility` and `PinChange` are named upgrade plan field types.
+
+The nonpublishable `armorer-internal` package holds the implementation used by
+the binary and tests. Its provider clients, publication controller, pin and
+freshness helpers, arbitrary-byte catalog authentication, discovery routines,
+path primitives and test/fuzz features are **not** exports of `armorer`. The
+public publication module retains only the policy, plan, approval document and
+approval kind. No registry publication is implied.
+
+## Historical inventory before the reduction
+
 Updated through `8d6a4f18` for the owner's pre-0.1.0 decision
 that the library is a supported public API (see
 [the architecture review](architecture-review-2026-11-16.md#owner-decisions-2026-11-19)

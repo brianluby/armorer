@@ -1,0 +1,97 @@
+{
+  "$defs": {
+    "PublicationManifest": {
+      "additionalProperties": false,
+      "description": "The three inputs only `publication` takes.",
+      "properties": {
+        "expect_policy_sha256": {
+          "description": "`--expect-publication-policy-sha256`.",
+          "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+          "type": "string"
+        },
+        "policy": {
+          "description": "`--publication-policy`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "release_attestation_root": {
+          "description": "`--release-attestation-root`.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "policy",
+        "expect_policy_sha256",
+        "release_attestation_root"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Linux-only manifest. Layout is identical, but version and context kind must change together.",
+  "properties": {
+    "context_kind": {
+      "const": "native-v4",
+      "type": "string"
+    },
+    "contract": {
+      "const": "armorer-release-inputs",
+      "type": "string"
+    },
+    "cyclonedx": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "directory": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "expect_context_sha256": {
+      "pattern": "^[0-9a-f]{64}$(?![\\s\\S])",
+      "type": "string"
+    },
+    "gh": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "publication": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PublicationManifest"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema_version": {
+      "format": "uint32",
+      "maximum": 2,
+      "minimum": 2,
+      "type": "integer"
+    },
+    "trusted_inputs": {
+      "minLength": 1,
+      "type": "string"
+    },
+    "trusted_root": {
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "contract",
+    "directory",
+    "trusted_inputs",
+    "expect_context_sha256",
+    "context_kind",
+    "gh",
+    "trusted_root",
+    "cyclonedx"
+  ],
+  "title": "ReleaseInputsManifestV2",
+  "type": "object"
+}

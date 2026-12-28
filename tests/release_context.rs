@@ -6,6 +6,7 @@ use armorer::{
         cyclonedx::qualified_native_validator,
     },
 };
+use armorer_internal as armorer;
 use serde_json::{Value, json};
 use std::{
     fs,
@@ -36,8 +37,7 @@ fn write(path: &Path, value: &Value) -> Value {
     fs::write(path, &bytes).unwrap();
     serde_json::to_value(ByteIdentity::from_bytes(&bytes)).unwrap()
 }
-/// Build the inner release record and template catalog; native_fixture upgrades
-/// them to the surviving native catalog and v3 outer before any reader sees them.
+/// Build the inner release record and template catalog before selecting a native edition.
 fn template_fixture() -> (tempfile::TempDir, Value) {
     // One clock sample per fixture: repeated now() calls can straddle a second tick
     // and make review windows inconsistent with each other.
@@ -120,12 +120,12 @@ fn template_fixture() -> (tempfile::TempDir, Value) {
     let context = json!({"schema_version":1, "inputs":input, "caller_workflow":{"repository":"fixture/project", "path":".github/workflows/release.yml", "commit":"a".repeat(40)}, "trigger":"push", "catalog":catalog_identity, "verification_policy":policy_identity, "native_sbom_validator":native, "signers":signers, "selections":[{"selection":requirements["selection"], "root_component_name":"app", "evidence_requirements":requirements}], "review":review});
     (directory, context)
 }
-/// The surviving fixture: a complete native v3 context; tests mutate the inner release.
+/// Complete native v3 context for tests that mutate the inner release.
 fn fixture() -> (tempfile::TempDir, Value) {
     let (directory, outer, _) = native_fixture();
     (directory, outer["release"].clone())
 }
-/// Wrap an inner release record in the surviving v3 outer and write its exact bytes.
+/// Wrap an inner release record in the v3 outer and write its exact bytes.
 fn write_v3(directory: &Path, context: &Value) -> ByteIdentity {
     let keys = context["selections"]
         .as_array()
@@ -497,6 +497,21 @@ fn real_inventory_authentication_failure_precedes_json_and_asset_processing() {
     )
     .unwrap();
     let sbom_validator = OfflineSbomValidator::open(&cdx, trusted.sbom_validator()).unwrap();
+    // Supplying an independently qualified local validator cannot override a v4 context
+    // approved for the other Linux host, even before the verifier reads the inventory.
+    let (linux, mut outer, _) = native_fixture_for(true);
+    let foreign = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        "linux-aarch64"
+    } else {
+        "linux-x86_64"
+    };
+    outer["release"]["native_sbom_validator"] = validator_pin(foreign);
+    outer["release"]["verification_policy"] =
+        write(&linux.path().join("verification-policy.json"), &policy);
+    let foreign_context = open_linux(linux.path(), &outer).unwrap();
+    assert!(
+        matches!(AuthenticatedReleaseFiles::verify(&linux.path().join("absent"), &foreign_context, &verifier, &sbom_validator), Err(armorer::Error::Invalid(code)) if code == "release-sbom-validator-context-mismatch")
+    );
     for inventory_bytes in [
         b"not JSON; authenticate before parsing".as_slice(),
         br#"{"historical":true,"assets":[{"name":"../../escape"}]}"#,
@@ -637,20 +652,54 @@ fn assert_synthetic_tar_layout(archive: &[u8]) {
 
 /// Build an explicit three-target synthetic context with different archive and executable identities.
 fn native_fixture() -> (tempfile::TempDir, Value, Value) {
+    native_fixture_for(false)
+}
+
+const LINUX_CONTEXT: &str = "armorer-verification-context-v4.json";
+const X86: &str = "x86_64-unknown-linux-gnu";
+const ARM: &str = "aarch64-unknown-linux-gnu";
+const MAC: &str = "aarch64-apple-darwin";
+
+/// Use the independently retained vendor identities, not the test host's selected binary.
+fn validator_pin(platform: &str) -> Value {
+    let pins: Value =
+        serde_json::from_slice(include_bytes!("fixtures/cyclonedx/validator-pins.json")).unwrap();
+    pins["distributions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|pin| pin["platform"] == platform)
+        .unwrap()["bytes"]
+        .clone()
+}
+
+/// Keep all three locked tool distributions even when the approved runtime is Linux-only.
+fn native_fixture_for(linux: bool) -> (tempfile::TempDir, Value, Value) {
     use armorer::config::{Config, Lock, Profile, ToolPin};
     let (directory, mut release) = template_fixture();
-    let archive = include_bytes!("fixtures/runtime/synthetic-runtime.tar");
-    assert_synthetic_tar_layout(archive);
-    let targets = [
-        "x86_64-unknown-linux-gnu",
-        "aarch64-unknown-linux-gnu",
-        "aarch64-apple-darwin",
-    ];
+    let mut archive = *include_bytes!("fixtures/runtime/synthetic-runtime.tar");
+    assert_synthetic_tar_layout(&archive);
+    let tool_targets = [X86, ARM, MAC];
+    let targets = if linux {
+        release["native_sbom_validator"] = validator_pin("linux-x86_64");
+        // The two inert CPython USTAR entries followed by a new zero end record.
+        archive[2048..].fill(0);
+        &tool_targets[..2]
+    } else {
+        &tool_targets[..]
+    };
     let mut config: Config =
         toml::from_str(&fs::read_to_string(directory.path().join("armorer.toml")).unwrap())
             .unwrap();
-    config.deliverables[0].profile = Profile::Library;
-    config.deliverables[0].binary = None;
+    if linux {
+        let mut baseline = config.feature_sets.remove("minimal").unwrap();
+        baseline.default_features = true;
+        config.feature_sets.insert("baseline".into(), baseline);
+        config.deliverables[0].feature_set = "baseline".into();
+    } else {
+        config.deliverables[0].profile = Profile::Library;
+        config.deliverables[0].binary = None;
+    }
     config.deliverables[0].targets = targets.iter().map(|target| target.to_string()).collect();
     let config_bytes = toml::to_string(&config).unwrap().into_bytes();
     fs::write(directory.path().join("armorer.toml"), &config_bytes).unwrap();
@@ -665,7 +714,7 @@ fn native_fixture() -> (tempfile::TempDir, Value, Value) {
     for adapter in adapters.as_array_mut().unwrap() {
         let old_pin = adapter["pins"][0].clone();
         let mut pins = Vec::new();
-        for target in targets {
+        for target in tool_targets {
             let name = format!("{}--{target}", old_pin["name"].as_str().unwrap());
             let distribution =
                 ByteIdentity::from_bytes(format!("synthetic compressed archive {name}").as_bytes());
@@ -688,8 +737,10 @@ fn native_fixture() -> (tempfile::TempDir, Value, Value) {
         json!({"repository":"fixture/armorer","commit":"d".repeat(40),"git_ref":"refs/heads/main"});
     let members: serde_json::Map<_,_> = targets.iter().enumerate().map(|(index,target)|
         (target.to_string(),json!({"name":format!("armorer--{target}"),"bytes":ByteIdentity::from_bytes(&archive[index*1024+512..index*1024+640])}))).collect();
-    let runtime = json!({"schema_version":1,"version":"0.1.0","source":runtime_source,"compiler":"1.95.0","cargo_lock":ByteIdentity::from_bytes(b"synthetic runtime Cargo.lock"),"build_workflow":{"repository":"fixture/armorer","path":".github/workflows/development.yml","commit":"d".repeat(40)},"authentication_record":ByteIdentity::from_bytes(b"synthetic runtime qualification; no provenance claim"),"distribution":ByteIdentity::from_bytes(archive),"members":members});
-    let catalog = json!({"schema_version":2,"previous_catalog":release["catalog"],"runtime":runtime,"adapters":adapters});
+    let (context_version, catalog_version, distribution_version) =
+        if linux { (4, 3, 2) } else { (3, 2, 1) };
+    let runtime = json!({"schema_version":distribution_version,"version":"0.1.0","source":runtime_source,"compiler":"1.95.0","cargo_lock":ByteIdentity::from_bytes(b"synthetic runtime Cargo.lock"),"build_workflow":{"repository":"fixture/armorer","path":".github/workflows/development.yml","commit":"d".repeat(40)},"authentication_record":ByteIdentity::from_bytes(b"synthetic runtime qualification; no provenance claim"),"distribution":ByteIdentity::from_bytes(&archive),"members":members});
+    let catalog = json!({"schema_version":catalog_version,"previous_catalog":release["catalog"],"runtime":runtime,"adapters":adapters});
     let catalog_identity = write(&directory.path().join("catalog.json"), &catalog);
     release["catalog"] = catalog_identity.clone();
     release["inputs"]["config_sha256"] = lock.config_sha256.into();
@@ -700,8 +751,13 @@ fn native_fixture() -> (tempfile::TempDir, Value, Value) {
         .iter()
         .map(|target| {
             let mut item = selected.clone();
-            item["selection"]["profile"] = "library".into();
-            item["selection"]["binary"] = Value::Null;
+            if linux {
+                item["selection"]["feature_set"] = "baseline".into();
+                item["selection"]["default_features"] = true.into();
+            } else {
+                item["selection"]["profile"] = "library".into();
+                item["selection"]["binary"] = Value::Null;
+            }
             item["selection"]["target"] = (*target).into();
             let selection = item["selection"].clone();
             let requirements = &mut item["evidence_requirements"];
@@ -748,7 +804,7 @@ fn native_fixture() -> (tempfile::TempDir, Value, Value) {
         .collect::<serde_json::Map<_, _>>();
     (
         directory,
-        json!({"schema_version":3,"runtime_source":runtime_source,"release":release,"root_features":keys}),
+        json!({"schema_version":context_version,"runtime_source":runtime_source,"release":release,"root_features":keys}),
         catalog,
     )
 }
@@ -767,6 +823,338 @@ fn open_native(directory: &Path, outer: &Value) -> armorer::Result<TrustedReleas
     let identity: ByteIdentity =
         serde_json::from_value(write(&directory.join(FEATURE_CONTEXT_NAME), outer)).unwrap();
     TrustedReleaseContext::open_native_v3(directory, &identity.sha256)
+}
+
+/// The filename and reader are selected independently of the document's version and contents.
+fn open_linux(directory: &Path, outer: &Value) -> armorer::Result<TrustedReleaseContext> {
+    let identity: ByteIdentity =
+        serde_json::from_value(write(&directory.join(LINUX_CONTEXT), outer)).unwrap();
+    TrustedReleaseContext::open_native_v4(directory, &identity.sha256)
+}
+
+#[cfg(unix)]
+#[test]
+fn native_editions_never_retry_or_mix_authorities() {
+    for linux in [false, true] {
+        let (directory, mut outer, mut catalog) = native_fixture_for(linux);
+        let path = directory.path();
+        let (name, other_name) = if linux {
+            (LINUX_CONTEXT, FEATURE_CONTEXT_NAME)
+        } else {
+            (FEATURE_CONTEXT_NAME, LINUX_CONTEXT)
+        };
+        let open = if linux { open_linux } else { open_native };
+        let wrong = if linux {
+            TrustedReleaseContext::open_native_v3
+        } else {
+            TrustedReleaseContext::open_native_v4
+        };
+        let approved: ByteIdentity =
+            serde_json::from_value(write(&path.join(name), &outer)).unwrap();
+        assert!(wrong(path, &approved.sha256).is_err());
+        fs::copy(path.join(name), path.join(other_name)).unwrap();
+        assert!(
+            matches!(wrong(path, &approved.sha256), Err(armorer::Error::Invalid(code)) if code == "unsupported-feature-release-context-version")
+        );
+        let (_other, _, other_catalog) = native_fixture_for(!linux);
+        bind_native_catalog(path, &mut outer, &other_catalog);
+        assert!(open(path, &outer).is_err());
+        let original_version = catalog["schema_version"].clone();
+        catalog["schema_version"] = json!(if linux { 2 } else { 3 });
+        bind_native_catalog(path, &mut outer, &catalog);
+        assert!(open(path, &outer).is_err());
+        catalog["schema_version"] = original_version;
+        catalog["runtime"]["schema_version"] = json!(if linux { 1 } else { 2 });
+        bind_native_catalog(path, &mut outer, &catalog);
+        assert!(open(path, &outer).is_err());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn native_v4_authenticates_before_parsing_and_rejects_duplicate_keys() {
+    let (directory, outer, _) = native_fixture_for(true);
+    let path = directory.path().join(LINUX_CONTEXT);
+    let bytes = serde_json::to_string(&outer)
+        .unwrap()
+        .replacen('{', "{\"schema_version\":4,", 1);
+    fs::write(&path, &bytes).unwrap();
+    for (digest, error) in [
+        ("a".repeat(64), "unapproved-release-context"),
+        (
+            ByteIdentity::from_bytes(bytes.as_bytes()).sha256,
+            "verification-json-structure",
+        ),
+    ] {
+        assert!(
+            matches!(TrustedReleaseContext::open_native_v4(directory.path(), &digest), Err(armorer::Error::Invalid(code)) if code == error)
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn native_v4_archive_approval_is_portable_but_validator_execution_is_native() {
+    use armorer::verification::{cyclonedx::OfflineSbomValidator, runtime::ApprovedRuntimeFiles};
+    let (directory, mut outer, _) = native_fixture_for(true);
+    let path = directory.path();
+    for platform in ["linux-x86_64", "linux-aarch64"] {
+        outer["release"]["native_sbom_validator"] = validator_pin(platform);
+        let context = open_linux(path, &outer).unwrap();
+        if cfg!(all(
+            target_os = "linux",
+            target_env = "gnu",
+            any(target_arch = "x86_64", target_arch = "aarch64")
+        )) {
+            let runtime = ApprovedRuntimeFiles::open(&path.join("runtime.tar"), &context).unwrap();
+            assert_eq!(runtime.distribution_identity(), &context.inputs().runtime);
+        }
+        if qualified_native_validator().is_ok_and(|native| native != *context.sbom_validator()) {
+            assert!(
+                matches!(OfflineSbomValidator::open(&path.join("absent"), context.sbom_validator()), Err(armorer::Error::Invalid(code)) if code == "unapproved-sbom-validator")
+            );
+        }
+        outer["release"]["native_sbom_validator"]["size"] = 1.into();
+        assert!(open_linux(path, &outer).is_err());
+    }
+    outer["release"]["native_sbom_validator"] = validator_pin("macos-aarch64");
+    assert!(open_linux(path, &outer).is_err());
+    outer["release"]["native_sbom_validator"] = json!(ByteIdentity::from_bytes(b"unapproved"));
+    assert!(open_linux(path, &outer).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn native_v4_requires_exact_diagnostic_reporting_policy() {
+    let (directory, mut outer, _) = native_fixture_for(true);
+    let path = directory.path().join("verification-policy.json");
+    let mut policy: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    for supplemental in [
+        json!({}),
+        json!({"diagnostic":true}),
+        json!({"native-sbom":false}),
+        json!({"diagnostic":false,"rebuild-evidence":false}),
+    ] {
+        policy["supplemental_assets"] = supplemental;
+        outer["release"]["verification_policy"] = write(&path, &policy);
+        assert!(
+            matches!(open_linux(directory.path(), &outer), Err(armorer::Error::Invalid(code)) if code == "release-context-supplemental-policy-mismatch")
+        );
+    }
+}
+
+#[test]
+fn native_v4_rejects_substitutions_even_with_fresh_digests() {
+    let (directory, original, approved) = native_fixture_for(true);
+    let path = directory.path();
+    if !cfg!(unix) {
+        assert!(open_linux(path, &original).is_err());
+        return;
+    }
+    open_linux(path, &original).unwrap();
+    for case in [
+        "missing",
+        "extra",
+        "wrong-target",
+        "name",
+        "short",
+        "large",
+        "oversize-archive",
+        "runtime-patch",
+        "compiler",
+        "source",
+        "workflow",
+        "lock",
+        "mac-pin",
+        "tool",
+        "attempt",
+        "review",
+        "adapter-review",
+        "features",
+        "selection",
+        "version",
+        "unknown",
+        "omitted-previous",
+    ] {
+        let mut outer = original.clone();
+        let mut catalog = approved.clone();
+        let runtime = &mut catalog["runtime"];
+        match case {
+            "missing" => {
+                runtime["members"].as_object_mut().unwrap().remove(ARM);
+            }
+            "extra" => runtime["members"][MAC] = runtime["members"][ARM].clone(),
+            "wrong-target" => {
+                let mut member = runtime["members"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(ARM)
+                    .unwrap();
+                member["name"] = format!("armorer--{MAC}").into();
+                runtime["members"][MAC] = member;
+            }
+            "name" => runtime["members"][ARM]["name"] = format!("armorer--{X86}").into(),
+            "short" => runtime["members"][ARM]["bytes"]["size"] = 63.into(),
+            "large" => runtime["members"][X86]["bytes"]["size"] = 134217729.into(),
+            "oversize-archive" => {
+                runtime["distribution"]["size"] = 268455937.into();
+                outer["release"]["inputs"]["runtime"] = runtime["distribution"].clone();
+                for selected in outer["release"]["selections"].as_array_mut().unwrap() {
+                    selected["evidence_requirements"]["inputs"]["runtime"] =
+                        runtime["distribution"].clone();
+                }
+            }
+            "runtime-patch" => {
+                runtime["version"] = "0.1.1".into();
+                outer["release"]["inputs"]["runtime_version"] = "0.1.1".into();
+                for selected in outer["release"]["selections"].as_array_mut().unwrap() {
+                    selected["evidence_requirements"]["inputs"]["runtime_version"] = "0.1.1".into();
+                }
+            }
+            "compiler" => runtime["compiler"] = "stable".into(),
+            "source" => outer["runtime_source"]["git_ref"] = "refs/heads/other".into(),
+            "workflow" => runtime["build_workflow"]["commit"] = "e".repeat(40).into(),
+            "lock" => outer["release"]["inputs"]["cargo_lock_sha256"] = "e".repeat(64).into(),
+            "mac-pin" => {
+                catalog["adapters"][0]["pins"].as_array_mut().unwrap().pop();
+            }
+            "tool" => {
+                outer["release"]["selections"][0]["evidence_requirements"]["tools"][0]["bytes"] =
+                    catalog["adapters"][0]["pins"][0]["distribution"].clone()
+            }
+            "attempt" => {
+                outer["release"]["selections"][1]["evidence_requirements"]["inputs"]["run"]["attempt"] =
+                    42.into()
+            }
+            "review" => outer["release"]["review"]["expires_at"] = (now() - 1).into(),
+            "adapter-review" => catalog["adapters"][0]["review"]["expires_at"] = (now() - 1).into(),
+            "features" => outer["root_features"] = json!({}),
+            "selection" => {
+                outer["release"]["selections"][1] = outer["release"]["selections"][0].clone()
+            }
+            "version" => {
+                let selected = &mut outer["release"]["selections"][1];
+                selected["selection"]["package_version"] = "1.0.1".into();
+                selected["evidence_requirements"]["selection"] = selected["selection"].clone();
+            }
+            "unknown" => runtime["allow_extra_hosts"] = true.into(),
+            "omitted-previous" => {
+                catalog.as_object_mut().unwrap().remove("previous_catalog");
+            }
+            _ => unreachable!(),
+        }
+        bind_native_catalog(path, &mut outer, &catalog);
+        assert!(open_linux(path, &outer).is_err(), "accepted {case}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn native_v4_requires_two_configured_baseline_cli_selections() {
+    use armorer::config::{Config, Lock, Profile};
+    for case in ["one-target", "non-baseline", "non-cli"] {
+        let (directory, mut outer, _) = native_fixture_for(true);
+        let path = directory.path();
+        let mut config: Config =
+            toml::from_str(&fs::read_to_string(path.join("armorer.toml")).unwrap()).unwrap();
+        let mut lock: Lock =
+            toml::from_str(&fs::read_to_string(path.join("armorer.lock")).unwrap()).unwrap();
+        let deliverable = &mut config.deliverables[0];
+        match case {
+            "one-target" => {
+                deliverable.targets.pop();
+                outer["release"]["selections"].as_array_mut().unwrap().pop();
+            }
+            "non-baseline" => {
+                deliverable.feature_set = "other".into();
+                let features = config.feature_sets.remove("baseline").unwrap();
+                config.feature_sets.insert("other".into(), features);
+            }
+            "non-cli" => deliverable.profile = Profile::Service,
+            _ => unreachable!(),
+        }
+        let config_bytes = toml::to_string(&config).unwrap();
+        lock.config_sha256 = ByteIdentity::from_bytes(config_bytes.as_bytes()).sha256;
+        let lock_bytes = toml::to_string(&lock).unwrap();
+        fs::write(path.join("armorer.toml"), config_bytes).unwrap();
+        fs::write(path.join("armorer.lock"), &lock_bytes).unwrap();
+        outer["release"]["inputs"]["config_sha256"] = lock.config_sha256.into();
+        outer["release"]["inputs"]["lock_sha256"] = ByteIdentity::from_bytes(lock_bytes.as_bytes())
+            .sha256
+            .into();
+        let inputs = outer["release"]["inputs"].clone();
+        let mut keys = serde_json::Map::new();
+        for selected in outer["release"]["selections"].as_array_mut().unwrap() {
+            let feature_set = &config.deliverables[0].feature_set;
+            selected["selection"]["feature_set"] = feature_set.clone().into();
+            selected["selection"]["profile"] = json!(config.deliverables[0].profile);
+            let target = selected["selection"]["target"].as_str().unwrap();
+            keys.insert(format!("app--{target}--{feature_set}"), json!([]));
+            selected["evidence_requirements"]["selection"] = selected["selection"].clone();
+            selected["evidence_requirements"]["inputs"] = inputs.clone();
+        }
+        outer["root_features"] = keys.into();
+        assert!(
+            matches!(open_linux(path, &outer), Err(armorer::Error::Invalid(code)) if code == "release-context-selection-set-mismatch"),
+            "accepted {case}"
+        );
+    }
+}
+
+#[test]
+fn native_v4_exposes_only_the_approved_linux_executable_and_rechecks_it() {
+    use armorer::verification::runtime::ApprovedRuntimeFiles;
+    let (directory, outer, _) = native_fixture_for(true);
+    let context = open_linux(directory.path(), &outer);
+    if !cfg!(unix) {
+        assert!(context.is_err());
+        return;
+    }
+    let context = context.unwrap();
+    assert_eq!(context.selections().len(), 2);
+    let archive = directory.path().join("runtime.tar");
+    let runtime = ApprovedRuntimeFiles::open(&archive, &context);
+    if !cfg!(all(
+        target_os = "linux",
+        target_env = "gnu",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )) {
+        assert!(
+            matches!(runtime, Err(armorer::Error::Invalid(code)) if code == "unsupported-runtime-platform")
+        );
+        return;
+    }
+    let runtime = runtime.unwrap();
+    let bytes = fs::read(&archive).unwrap();
+    assert_eq!(
+        runtime.distribution_identity(),
+        &ByteIdentity::from_bytes(&bytes)
+    );
+    let executable = runtime.native_executable().unwrap();
+    let (offset, other) = if cfg!(target_arch = "x86_64") {
+        (512, ARM)
+    } else {
+        (1536, X86)
+    };
+    assert_eq!(fs::read(executable).unwrap(), &bytes[offset..offset + 128]);
+    assert!(
+        !executable
+            .with_file_name(format!("armorer--{other}"))
+            .exists()
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(executable, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(executable, b"changed").unwrap();
+        assert!(runtime.native_executable().is_err());
+    }
+    fs::write(
+        &archive,
+        include_bytes!("fixtures/runtime/synthetic-runtime.tar"),
+    )
+    .unwrap();
+    assert!(ApprovedRuntimeFiles::open(&archive, &context).is_err());
 }
 
 #[cfg_attr(
@@ -1127,36 +1515,39 @@ fn release_cli(
 fn cli_rejects_unapproved_context_before_release_and_tools() {
     let directory = tempfile::tempdir().unwrap();
     let context = b"malformed offered context; reject its independent digest first";
-    fs::write(directory.path().join(FEATURE_CONTEXT_NAME), context).unwrap();
     let absent = directory.path().join("never-open-this");
-    let cli = release_cli(
-        &absent,
-        directory.path(),
-        &"a".repeat(64),
-        "native-v3",
-        &absent,
-        &absent,
-        &absent,
-    );
-    assert_eq!(cli.status.code(), Some(1));
-    let error: Value = serde_json::from_slice(&cli.stdout).unwrap();
-    assert!(
-        error["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("unapproved-release-context")
-    );
-    assert!(error.get("provenance_verified").is_none());
-    assert!(cli.stderr.is_empty());
-    assert_eq!(
-        fs::read(directory.path().join(FEATURE_CONTEXT_NAME)).unwrap(),
-        context
-    );
-    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+    for (kind, filename) in [
+        ("native-v3", FEATURE_CONTEXT_NAME),
+        ("native-v4", LINUX_CONTEXT),
+    ] {
+        fs::write(directory.path().join(filename), context).unwrap();
+        let cli = release_cli(
+            &absent,
+            directory.path(),
+            &"a".repeat(64),
+            kind,
+            &absent,
+            &absent,
+            &absent,
+        );
+        assert_eq!(cli.status.code(), Some(1));
+        let error: Value = serde_json::from_slice(&cli.stdout).unwrap();
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("unapproved-release-context")
+        );
+        assert!(error.get("provenance_verified").is_none());
+        assert!(cli.stderr.is_empty());
+        assert_eq!(fs::read(directory.path().join(filename)).unwrap(), context);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
+        fs::remove_file(directory.path().join(filename)).unwrap();
+    }
 }
 
 #[test]
-/// The surviving reader rejects malformed v3 bytes; no other context version is consulted.
+/// The selected reader rejects malformed v3 bytes; no other context version is consulted.
 fn cli_context_version_is_explicit_without_fallback() {
     let (directory, _context) = fixture();
     let malformed = b"invalid native v3 context";
@@ -1278,7 +1669,7 @@ fn cli_requires_context_kind_and_rejects_claim_overrides() {
 )]
 #[test]
 fn native_v3_requires_complete_independently_approved_root_features() {
-    use armorer::verification::context::FEATURE_CONTEXT_NAME;
+    use armorer_internal::verification::context::FEATURE_CONTEXT_NAME;
     qualified_native_validator().expect("required native identity on a supported host");
     let (directory, mut outer, _) = native_fixture();
     let keys = outer["release"]["selections"]

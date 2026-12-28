@@ -67,6 +67,15 @@ bindings with inherited secret sets.
 
 ### Linux rollout checklist (not authorization)
 
+Run the protected [nonpublishing caller](../.github/workflows/armorer-linux-rehearsal.yml)
+only after adopting the exact `bootstrap-v5` family through a reviewed plan,
+qualifying the independent [two-host runtime](runtime-native-v2.md), provisioning
+`release-signing` with independent review and preparing the approved trust
+artifact outside the run. This caller has no inputs, inherits no secrets and
+creates no release. **Attestations are public and not reversible.** Never
+start a partial rehearsal as a way to discover missing approvals. The test
+repository's single-owner exception does not satisfy this gate.
+
 1. Protect `main` in both the source and workflow repositories. Require PRs,
    independent code-owner review, dismissal of stale approvals and exact checks
    from the expected apps. Disallow bypass, deletion and force pushes. Review

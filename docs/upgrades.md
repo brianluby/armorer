@@ -17,13 +17,15 @@ consuming files. The examples use the installed Rust 1.95.0 toolchain.
 armorer --repository /path/to/project upgrade plan --policy /path/to/reviewed-policy.toml --catalog bootstrap-v2 > /path/outside-project/upgrade.json
 ```
 
-The catalog ID is mandatory. Three production entries are compiled: `bootstrap-v2`
+The catalog ID is mandatory. Four non-test entries are compiled: `bootstrap-v2`
 (revision 2, default new-bootstrap authority) pins workflows main
 `e5e9c0d31baff87e357046d81068b646a39a9f23` in repository
 `brianluby/armorer-workflows`. `bootstrap-v3` (revision 3) pins the secret-scan
 hardening commit `14ef592c80382268778389ae49b8f5b332e5c36a`. `bootstrap-v4`
 (revision 4) pins the [C1 builder](bootstrap-catalog.md#authority-and-source-evidence)
-`70487e32d0fd46c48c6ca2a85a755b1c4b1d3cfb`. All three authenticate the same
+`70487e32d0fd46c48c6ca2a85a755b1c4b1d3cfb`. `bootstrap-v5` (revision 5)
+pins the [Linux candidate family](bootstrap-catalog.md) at
+`147abef5adea80650a9fd598610d02dac7d5d77d`. All four authenticate the same
 independently compiled tool-catalog SHA-256
 `e21e6cbd2cdd1125dbb9817116b1f46d043807b4d92128abc9dc07256dbb4b13`. The
 `bootstrap-v1` predecessor (workflow commit

@@ -420,7 +420,7 @@ fn native_python_graphs_match_independent_rust_reader() {
     assert_eq!(receipt["attested"], false);
     assert_eq!(receipt["run_identity"], "synthetic fixture-only 17/2");
     let target = receipt["native_target"].as_str().unwrap();
-    assert!(armorer::config::TARGETS.contains(&target));
+    assert!(armorer_internal::config::TARGETS.contains(&target));
     let config_bytes = fs::read(directory.join("armorer.toml")).unwrap();
     let config: Config = toml::from_str(std::str::from_utf8(&config_bytes).unwrap()).unwrap();
     config.validate(&directory).unwrap();
