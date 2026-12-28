@@ -1269,15 +1269,23 @@ mod tests {
     fn streamed_upload_identity_matches_buffered_identity_and_size_gate() {
         let work = private_workspace("armorer-upload-stream-").unwrap();
         let asset = work.path().join("asset.bin");
-        let bytes: Vec<u8> = (0..3_145_728_u32).map(|i| (i % 251) as u8).collect();
-        fs::write(&asset, &bytes).unwrap();
-        let mut input = tempfile::NamedTempFile::new_in(work.path()).unwrap();
-        let identity = io::stream_into(&asset, 1024 * 1024 * 1024, input.as_file_mut()).unwrap();
-        input.as_file().sync_all().unwrap();
-        assert_eq!(identity, ByteIdentity::from_bytes(&bytes));
-        assert_eq!(fs::read(input.path()).unwrap(), bytes);
-        // The bound is enforced by the shared streaming loop, not a second read.
-        assert!(io::stream_into(&asset, 1024, input.as_file_mut()).is_err());
+        let block = 64 * 1024;
+        for size in [block, 2 * block, 2 * block + 1] {
+            let bytes: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            fs::write(&asset, &bytes).unwrap();
+            let mut input = tempfile::NamedTempFile::new_in(work.path()).unwrap();
+            let identity = io::stream_into(&asset, size, input.as_file_mut()).unwrap();
+            input.as_file().sync_all().unwrap();
+            assert_eq!(identity, ByteIdentity::from_bytes(&bytes));
+            assert_eq!(fs::read(input.path()).unwrap(), bytes);
+
+            let mut rejected = tempfile::NamedTempFile::new_in(work.path()).unwrap();
+            let error = io::stream_into(&asset, size - 1, rejected.as_file_mut()).unwrap_err();
+            assert!(
+                matches!(error, Error::Invalid(code) if code == "verification-input-type-or-size")
+            );
+            assert_eq!(rejected.as_file().metadata().unwrap().len(), 0);
+        }
     }
     #[test]
     /// Exit status or an unsigned lookalike statement cannot substitute for verified result, SAN and timestamps.

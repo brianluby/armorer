@@ -55,7 +55,7 @@ impl VerifiedAppleRelease {
             files.context_identity() == context.identity(),
             "apple-release-context-mismatch",
         )?;
-        let started = Instant::now();
+        let stage = Stage(Instant::now() + Duration::from_secs(20 * 60));
         let mut payloads = BTreeMap::new();
         for selected in context.selections() {
             let selection = &selected.selection;
@@ -74,9 +74,10 @@ impl VerifiedAppleRelease {
             require(valid_team(team), "apple-team-format-unsupported")?;
             let key = selection.key();
             let name = format!("{key}.tar.gz");
-            let archive = files.asset_bytes(&name)?;
-            let archive_identity = ByteIdentity::from_bytes(&archive);
-            let evidence_bytes = files.asset_bytes(&format!("{key}.apple.json"))?;
+            let archive = stage.run(|| files.asset_bytes(&name))??;
+            let archive_identity = stage.run(|| ByteIdentity::from_bytes(&archive))?;
+            let evidence_bytes =
+                stage.run(|| files.asset_bytes(&format!("{key}.apple.json")))??;
             require(
                 evidence_bytes.len() <= MAX_METADATA,
                 "apple-evidence-size-limit",
@@ -100,10 +101,10 @@ impl VerifiedAppleRelease {
                 .binary
                 .as_deref()
                 .ok_or_else(|| invalid("apple-binary-required"))?;
-            let binary = unpack(&archive, binary_name)?;
+            let binary = stage.run(|| unpack(&archive, binary_name))??;
             // Release the ~1 GiB archive before the native stage's own re-reads.
             drop(archive);
-            let binary_identity = ByteIdentity::from_bytes(&binary);
+            let binary_identity = stage.run(|| ByteIdentity::from_bytes(&binary))?;
             let sign = evidence
                 .steps
                 .iter()
@@ -125,27 +126,18 @@ impl VerifiedAppleRelease {
                     && package.output == archive_identity,
                 "apple-native-byte-chain-mismatch",
             )?;
-            let workspace = crate::filesystem::private_tempdir("armorer-apple-native-", None)?;
+            let workspace = stage
+                .run(|| crate::filesystem::private_tempdir("armorer-apple-native-", None))??;
             let path = workspace.path().join("payload.macho");
-            io::write_readonly(&path, &binary)?;
-            let timestamp = native(
-                &path,
-                &binary,
-                team,
-                &assertions.certificate_sha256,
-                started + Duration::from_secs(20 * 60),
-            )?;
+            stage.run(|| io::write_readonly(&path, &binary))??;
+            let timestamp = native(&path, &binary, team, &assertions.certificate_sha256, stage)?;
             require(
                 sign.started_at <= timestamp
                     && timestamp <= sign.finished_at
                     && timestamp <= sigstore::wall_time()?,
                 "apple-secure-timestamp-step-mismatch",
             )?;
-            binary_identity.matches(&io::read_bounded(&path, MAX_BINARY as u64)?)?;
-            require(
-                started.elapsed() <= Duration::from_secs(20 * 60),
-                "apple-native-stage-expired",
-            )?;
+            stage.check_file(&path, &binary_identity)?;
             context.validate_at(sigstore::wall_time()?)?;
             payloads.insert(
                 key,
@@ -160,6 +152,7 @@ impl VerifiedAppleRelease {
             );
         }
         context.validate_at(sigstore::wall_time()?)?;
+        stage.remaining()?;
         Ok(Self {
             context: context.identity().clone(),
             payloads,
@@ -429,6 +422,32 @@ fn signature<'a>(binary: &'a [u8], expected_team: &str) -> Result<Signature<'a>>
     Ok(Signature { directory, cms })
 }
 
+/// One budget for the entire Apple selection set. In-process calls cannot be preempted;
+/// reject late results and never start another operation after expiry.
+#[derive(Clone, Copy)]
+struct Stage(Instant);
+
+impl Stage {
+    fn remaining(self) -> Result<Duration> {
+        let now = Instant::now();
+        require(now < self.0, "apple-native-stage-expired")?;
+        Ok(self.0 - now)
+    }
+
+    fn run<T>(self, operation: impl FnOnce() -> T) -> Result<T> {
+        self.remaining()?;
+        let result = operation();
+        self.remaining()?;
+        Ok(result)
+    }
+
+    fn check_file(self, path: &Path, expected: &ByteIdentity) -> Result<()> {
+        let actual = self.run(|| io::identity(path, MAX_BINARY as u64))??;
+        expected.validate()?;
+        require(actual == *expected, "byte-mismatch")
+    }
+}
+
 #[cfg(not(target_os = "macos"))]
 /// A required native check cannot be simulated on Linux or replaced by producer assertions.
 fn native(
@@ -436,14 +455,14 @@ fn native(
     _binary: &[u8],
     _team: &str,
     _certificate: &str,
-    _deadline: Instant,
+    _stage: Stage,
 ) -> Result<u64> {
     Err(invalid("native-apple-verification-unsupported-platform"))
 }
 
 #[cfg(target_os = "macos")]
 /// Request the documented online ticket check with fixed system codesign, bounded I/O and no payload execution.
-fn check_online_notarization(path: &Path, requirement: &str) -> Result<()> {
+fn check_online_notarization(path: &Path, requirement: &str, stage: Stage) -> Result<()> {
     use std::process::{Command, Stdio};
     require(path.is_absolute(), "apple-native-private-path-required")?;
     let directory = path
@@ -466,27 +485,22 @@ fn check_online_notarization(path: &Path, requirement: &str) -> Result<()> {
         .env("TMPDIR", directory)
         .env("LANG", "C")
         .stdin(Stdio::null());
-    sigstore::run_process(
+    let result = sigstore::run_process(
         command,
         sigstore::Limits {
-            timeout: Duration::from_secs(60),
+            timeout: stage.remaining()?.min(Duration::from_secs(60)),
             stdout: 4096,
             stderr: 16384,
         },
-    )
-    .map_err(|_| invalid("apple-online-notarization-check-failed"))?;
+    );
+    stage.remaining()?;
+    result.map_err(|_| invalid("apple-online-notarization-check-failed"))?;
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
 /// Validate the frozen file through Apple APIs, then bind authenticated CMS timestamp and leaf identity.
-fn native(
-    path: &Path,
-    binary: &[u8],
-    team: &str,
-    certificate: &str,
-    deadline: Instant,
-) -> Result<u64> {
+fn native(path: &Path, binary: &[u8], team: &str, certificate: &str, stage: Stage) -> Result<u64> {
     use core_foundation::url::CFURL;
     use security_framework::{
         cms::CMSDecoder,
@@ -495,64 +509,71 @@ fn native(
     };
     use security_framework_sys::cms::CMSSignerStatus;
     use std::str::FromStr;
+    stage.remaining()?;
     require(
         valid_team(team) && crate::config::hex_digest(certificate, 64),
         "apple-native-expectation-format",
     )?;
-    ByteIdentity::from_bytes(binary).matches(&io::read_bounded(path, MAX_BINARY as u64)?)?;
-    let url = CFURL::from_path(path, false).ok_or_else(|| invalid("apple-native-file-url"))?;
-    let code = SecStaticCode::from_path(&url, Flags::NONE)
+    let identity = stage.run(|| ByteIdentity::from_bytes(binary))?;
+    stage.check_file(path, &identity)?;
+    let url = stage
+        .run(|| CFURL::from_path(path, false))?
+        .ok_or_else(|| invalid("apple-native-file-url"))?;
+    let code = stage
+        .run(|| SecStaticCode::from_path(&url, Flags::NONE))?
         .map_err(|_| invalid("apple-native-code-object"))?;
     let expected = format!(
         "anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"{team}\""
     );
-    let requirement = SecRequirement::from_str(&expected)
+    let requirement = stage
+        .run(|| SecRequirement::from_str(&expected))?
         .map_err(|_| invalid("apple-native-requirement-unsupported"))?;
     // kSecCSAllowNetworkAccess is the documented SDK bit 16; the pinned binding omits its name.
     let flags =
         Flags::STRICT_VALIDATE | Flags::CHECK_ALL_ARCHITECTURES | Flags::from_bits_retain(1 << 16);
-    // In-process Security.framework calls cannot be interrupted; refuse to start
-    // one when the stage budget is already spent, and bound the wait after each.
-    require(Instant::now() < deadline, "apple-native-stage-expired")?;
-    code.check_validity(flags, &requirement)
+    stage
+        .run(|| code.check_validity(flags, &requirement))?
         .map_err(|_| invalid("apple-developer-id-signature-invalid"))?;
-    let signature = signature(binary, team)?;
-    let decoder = CMSDecoder::create().map_err(|_| invalid("apple-cms-decoder"))?;
-    decoder
-        .update_message(signature.cms)
+    let signature = stage.run(|| signature(binary, team))??;
+    let decoder = stage
+        .run(CMSDecoder::create)?
+        .map_err(|_| invalid("apple-cms-decoder"))?;
+    stage
+        .run(|| decoder.update_message(signature.cms))?
         .map_err(|_| invalid("apple-cms-message"))?;
-    decoder
-        .set_detached_content(signature.directory)
+    stage
+        .run(|| decoder.set_detached_content(signature.directory))?
         .map_err(|_| invalid("apple-cms-detached-content"))?;
-    decoder
-        .finalize_message()
+    stage
+        .run(|| decoder.finalize_message())?
         .map_err(|_| invalid("apple-cms-finalize"))?;
     require(
-        decoder
-            .get_num_signers()
+        stage
+            .run(|| decoder.get_num_signers())?
             .map_err(|_| invalid("apple-cms-signers"))?
             == 1,
         "apple-cms-ambiguous-signers",
     )?;
-    let status = decoder
-        .get_signer_status(0, &[SecPolicy::create_x509()])
+    let policy = stage.run(SecPolicy::create_x509)?;
+    let status = stage
+        .run(|| decoder.get_signer_status(0, &[policy]))?
         .map_err(|_| invalid("apple-cms-signer-status"))?;
     require(
         status.signer_status == CMSSignerStatus::kCMSSignerValid
             && status.cert_verify_result.is_ok(),
         "apple-cms-signature-or-current-certificate-invalid",
     )?;
-    let chain = status.sec_trust.chain();
+    let chain = stage.run(|| status.sec_trust.chain())?;
     let leaf = chain
         .first()
         .ok_or_else(|| invalid("apple-cms-leaf-certificate-missing"))?;
     require(
-        crate::digest(&leaf.to_der()) == certificate,
+        crate::digest(&stage.run(|| leaf.to_der())?) == certificate,
         "apple-cms-leaf-certificate-mismatch",
     )?;
     // This authenticated TSA timestamp differs from the signer-supplied signing-time attribute.
-    let timestamp = decoder
-        .get_signer_timestamp(0)
+    let timestamp = stage
+        .run(|| decoder.get_signer_timestamp(0))?
         .map_err(|_| invalid("apple-authenticated-timestamp-missing-or-invalid"))?
         + 978_307_200.0;
     require(
@@ -562,16 +583,16 @@ fn native(
     let notarized_requirement = expected + " and notarized";
     // The requirement interpreter consults the local ticket store. The documented codesign
     // option first requests an online lookup; its success alone never grants this proof.
-    require(Instant::now() < deadline, "apple-native-stage-expired")?;
-    ByteIdentity::from_bytes(binary).matches(&io::read_bounded(path, MAX_BINARY as u64)?)?;
-    check_online_notarization(path, &notarized_requirement)?;
-    ByteIdentity::from_bytes(binary).matches(&io::read_bounded(path, MAX_BINARY as u64)?)?;
-    let notarized = SecRequirement::from_str(&notarized_requirement)
+    stage.check_file(path, &identity)?;
+    check_online_notarization(path, &notarized_requirement, stage)?;
+    stage.check_file(path, &identity)?;
+    let notarized = stage
+        .run(|| SecRequirement::from_str(&notarized_requirement))?
         .map_err(|_| invalid("apple-notarization-requirement-unsupported"))?;
-    require(Instant::now() < deadline, "apple-native-stage-expired")?;
-    code.check_validity(flags, &notarized)
+    stage
+        .run(|| code.check_validity(flags, &notarized))?
         .map_err(|_| invalid("apple-notarization-ticket-missing-or-invalid"))?;
-    ByteIdentity::from_bytes(binary).matches(&io::read_bounded(path, MAX_BINARY as u64)?)?;
+    stage.check_file(path, &identity)?;
     Ok(timestamp.floor() as u64)
 }
 
@@ -869,14 +890,21 @@ mod tests {
         );
         assert!(metadata.status.success());
         assert!(String::from_utf8_lossy(&metadata.stderr).contains("adhoc,runtime"));
-        assert!(check_online_notarization(&path, "notarized").is_err());
+        assert!(
+            check_online_notarization(
+                &path,
+                "notarized",
+                Stage(Instant::now() + Duration::from_secs(60))
+            )
+            .is_err()
+        );
         let bytes = io::read_bounded(&path, MAX_BINARY as u64).unwrap();
         let error = native(
             &path,
             &bytes,
             "FIXTURE123",
             &"0".repeat(64),
-            Instant::now() + Duration::from_secs(60),
+            Stage(Instant::now() + Duration::from_secs(60)),
         )
         .unwrap_err();
         assert_eq!(
@@ -884,21 +912,19 @@ mod tests {
             invalid("apple-developer-id-signature-invalid").to_string()
         );
         assert_eq!(io::read_bounded(&path, MAX_BINARY as u64).unwrap(), bytes);
-        // An already-spent stage budget refuses before any Security.framework call,
-        // so a network stall inside check_validity cannot extend the 20-minute budget.
-        let error = native(
-            &path,
-            &bytes,
-            "FIXTURE123",
-            &"0".repeat(64),
-            Instant::now() - Duration::from_secs(1),
-        )
-        .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            invalid("apple-native-stage-expired").to_string()
-        );
         // The compiled fixture is never executed; '-' uses no Developer ID certificate or keychain secret.
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn expired_native_stage_refuses_before_reading_the_payload() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("missing.macho");
+        let expired = Stage(Instant::now());
+        let error = native(&path, b"payload", "FIXTURE123", &"0".repeat(64), expired).unwrap_err();
+        assert!(matches!(error, Error::Invalid(code) if code == "apple-native-stage-expired"));
+        let error = check_online_notarization(&path, "notarized", expired).unwrap_err();
+        assert!(matches!(error, Error::Invalid(code) if code == "apple-native-stage-expired"));
     }
 
     #[cfg(target_os = "macos")]
@@ -927,7 +953,7 @@ mod tests {
                 &bytes,
                 "DVH6X33J83",
                 certificate,
-                Instant::now() + Duration::from_secs(60)
+                Stage(Instant::now() + Duration::from_secs(60))
             )
             .unwrap(),
             1_790_809_791
@@ -938,7 +964,7 @@ mod tests {
                 &bytes,
                 "FIXTURE123",
                 certificate,
-                Instant::now() + Duration::from_secs(60)
+                Stage(Instant::now() + Duration::from_secs(60))
             )
             .unwrap_err()
             .to_string(),
@@ -950,7 +976,7 @@ mod tests {
                 &bytes,
                 "DVH6X33J83",
                 &"0".repeat(64),
-                Instant::now() + Duration::from_secs(60)
+                Stage(Instant::now() + Duration::from_secs(60))
             )
             .unwrap_err()
             .to_string(),
@@ -966,7 +992,7 @@ mod tests {
                 &tampered,
                 "DVH6X33J83",
                 certificate,
-                Instant::now() + Duration::from_secs(60)
+                Stage(Instant::now() + Duration::from_secs(60))
             )
             .unwrap_err()
             .to_string(),

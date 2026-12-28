@@ -19,9 +19,8 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
-    sync::mpsc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    process::{Command, Stdio},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 pub const VERIFIER_VERSION: &str = "2.102.0";
@@ -675,29 +674,6 @@ impl Default for Limits {
         }
     }
 }
-struct Running(Child);
-impl Running {
-    /// Kill and reap the verifier without ever blocking on an unkillable child.
-    /// A D-state process cannot be reaped until the kernel releases it; the
-    /// deadline must hold regardless, so reaping is polled, never a blocking wait.
-    fn stop(&mut self) {
-        let _ = self.0.kill();
-        let deadline = Instant::now() + Duration::from_millis(200);
-        loop {
-            match self.0.try_wait() {
-                Ok(Some(_)) | Err(_) => return,
-                Ok(None) if Instant::now() >= deadline => return,
-                Ok(None) => std::thread::sleep(Duration::from_millis(5)),
-            }
-        }
-    }
-}
-impl Drop for Running {
-    /// Reap a spawned verifier even when an earlier error exits the request.
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
 
 /// Drain both bounded streams while enforcing the pinned child exit status and deadline.
 pub(super) fn run_process(command: Command, limits: Limits) -> Result<Vec<u8>> {
@@ -707,80 +683,151 @@ pub(super) fn run_process(command: Command, limits: Limits) -> Result<Vec<u8>> {
 }
 
 /// Retain bounded HTTP diagnostics on a nonzero native CLI exit without treating them as trusted evidence.
-pub(super) fn run_process_status(mut command: Command, limits: Limits) -> Result<(bool, Vec<u8>)> {
-    let child = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| Error::Invalid("attestation-verifier-spawn-failed".into()))?;
-    let mut running = Running(child);
-    let stdout = running.0.stdout.take().ok_or(Error::Json)?;
-    let stderr = running.0.stderr.take().ok_or(Error::Json)?;
-    let (sender, receiver) = mpsc::channel();
-    let stdout_sender = sender.clone();
-    // Detached readers: a grandchild can inherit the pipe write-ends and keep a
-    // reader blocked long after the direct child died. Scoped threads would join
-    // them past the deadline; detached readers are abandoned instead. Their pipes
-    // close when this function's locals drop, and any late send is ignored.
-    std::thread::spawn(move || {
-        let _ = stdout_sender.send((true, capture(stdout, limits.stdout)));
-    });
-    std::thread::spawn(move || {
-        let _ = sender.send((false, capture(stderr, limits.stderr)));
-    });
+pub(super) fn run_process_status(command: Command, limits: Limits) -> Result<(bool, Vec<u8>)> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
-        let started = Instant::now();
-        let mut out = None;
-        let mut err = None;
-        let mut status = None;
-        let outcome = loop {
-            while let Ok((is_out, result)) = receiver.try_recv() {
-                match result {
-                    Ok(bytes) => {
-                        if is_out {
-                            out = Some(bytes)
-                        } else {
-                            err = Some(bytes)
-                        }
-                    }
-                    Err(error) => {
-                        running.stop();
-                        return Err(error);
-                    }
-                }
-            }
-            if status.is_none() {
-                match running.0.try_wait() {
-                    Ok(value) => status = value,
-                    Err(_) => break Err(Error::Invalid("attestation-verifier-wait-failed".into())),
-                }
-            }
-            if let Some(status) = status
-                && out.is_some()
-                && err.is_some()
-            {
-                break Ok((status.success(), out.take().ok_or(Error::Json)?));
-            }
-            if started.elapsed() >= limits.timeout {
-                break Err(Error::Invalid("attestation-verifier-timeout".into()));
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        if outcome.is_err() {
-            running.stop();
-        }
-        outcome
+        subprocess::run(command, limits)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = (command, limits);
+        Err(Error::Invalid("unsupported-verifier-platform".into()))
     }
 }
-/// Read only the limit plus one byte and fail when a child stream exceeds its cap.
-fn capture(mut stream: impl Read, limit: usize) -> Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    stream
-        .by_ref()
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)?;
-    require(bytes.len() <= limit, "attestation-verifier-output-limit")?;
-    Ok(bytes)
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod subprocess {
+    use super::{Command, Duration, Error, Limits, Result, Stdio, require};
+    use rustix::{
+        fs::{OFlags, fcntl_getfl, fcntl_setfl},
+        io::{Errno, read},
+        process::{Pid, Signal, WaitId, WaitIdOptions, kill_process_group, waitid},
+    };
+    use std::{
+        os::{fd::OwnedFd, unix::process::CommandExt},
+        process::Child,
+        sync::mpsc,
+        thread,
+        time::Instant,
+    };
+
+    struct Pipe {
+        fd: OwnedFd,
+        remaining: usize,
+        eof: bool,
+    }
+
+    impl Pipe {
+        fn new(fd: impl Into<OwnedFd>, remaining: usize) -> std::io::Result<Self> {
+            let fd = fd.into();
+            fcntl_setfl(&fd, fcntl_getfl(&fd)? | OFlags::NONBLOCK)?;
+            Ok(Self {
+                fd,
+                remaining,
+                eof: false,
+            })
+        }
+
+        /// Take one turn, reading at most one byte past the remaining allowance.
+        fn read_chunk(&mut self, buf: &mut [u8]) -> Result<usize> {
+            if self.eof {
+                return Ok(0);
+            }
+            let max = buf.len().min(self.remaining.saturating_add(1));
+            match read(&self.fd, &mut buf[..max]) {
+                Ok(n) => {
+                    require(n <= self.remaining, "attestation-verifier-output-limit")?;
+                    self.remaining -= n;
+                    self.eof = n == 0;
+                    Ok(n)
+                }
+                Err(Errno::AGAIN | Errno::INTR) => Ok(0),
+                Err(error) => Err(Error::Io(error.into())),
+            }
+        }
+    }
+
+    /// Keep the leader waitable until both pipes close, even if it exits first.
+    fn capture(child: &mut Child, limits: Limits, deadline: Instant) -> Result<Vec<u8>> {
+        let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+        let mut stdout = Pipe::new(stdout.ok_or(Error::Json)?, limits.stdout)?;
+        let mut stderr = Pipe::new(stderr.ok_or(Error::Json)?, limits.stderr)?;
+        let mut output = Vec::new();
+        let mut buf = [0; 64 * 1024];
+        while !stdout.eof || !stderr.eof {
+            require(Instant::now() < deadline, "attestation-verifier-timeout")?;
+            let out = stdout.read_chunk(&mut buf)?;
+            output.extend_from_slice(&buf[..out]);
+            let err = stderr.read_chunk(&mut buf)?;
+            if out == 0 && err == 0 && !(stdout.eof && stderr.eof) {
+                pause(deadline);
+            }
+        }
+        Ok(output)
+    }
+
+    fn pause(deadline: Instant) {
+        thread::sleep(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_millis(1)),
+        );
+    }
+
+    pub(super) fn run(mut command: Command, limits: Limits) -> Result<(bool, Vec<u8>)> {
+        let deadline = Instant::now() + limits.timeout;
+        // Reserve a waiter before spawning: even if SIGKILL is delayed in the kernel,
+        // the caller need not block or abandon an unreaped child. It never owns the pipes.
+        let (reap, pending) = mpsc::channel::<Child>();
+        thread::Builder::new().spawn(move || {
+            if let Ok(mut child) = pending.recv() {
+                let _ = child.wait();
+            }
+        })?;
+        command
+            .process_group(0)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        require(Instant::now() < deadline, "attestation-verifier-timeout")?;
+        let mut child = command
+            .spawn()
+            .map_err(|_| Error::Invalid("attestation-verifier-spawn-failed".into()))?;
+        let pid = Pid::from_child(&child);
+        let mut output = capture(&mut child, limits, deadline);
+        let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        let wait_error = || Error::Invalid("attestation-verifier-wait-failed".into());
+        let success = loop {
+            if output.is_ok() && Instant::now() >= deadline {
+                output = Err(Error::Invalid("attestation-verifier-timeout".into()));
+            }
+            match waitid(WaitId::Pid(pid), options) {
+                Ok(Some(status)) => break status.exit_status() == Some(0),
+                Ok(None) if output.is_err() => break false,
+                Ok(None) => pause(deadline),
+                Err(Errno::INTR) if output.is_ok() => continue,
+                Err(Errno::INTR) => break false,
+                // Without a waitable child the numeric group ID may have been reused.
+                Err(Errno::CHILD) => return Err(wait_error()),
+                Err(_) => {
+                    output = Err(wait_error());
+                    break false;
+                }
+            }
+        };
+        // WNOWAIT pins the group ID until this single cleanup point. Never signal after reaping.
+        if pid == Pid::INIT || kill_process_group(pid, Signal::KILL).is_err() {
+            let _ = child.kill();
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => (),
+            Ok(None) => reap.send(child).map_err(|_| wait_error())?,
+            Err(_) => {
+                let _ = reap.send(child);
+                return Err(wait_error());
+            }
+        }
+        output.map(|bytes| (success, bytes))
+    }
 }
 
 #[cfg(test)]
@@ -1097,41 +1144,132 @@ mod tests {
             assert!(validate_root_transport(bytes).is_err());
         }
     }
-    #[cfg(unix)]
-    #[test]
-    /// Exercise time/output/exit faults independently of genuine cryptographic verification.
-    fn subprocess_faults_have_bounded_output_time_and_no_raw_error_disclosure() {
-        /// Build a test-only shell process to simulate bounded child faults; production never uses it.
-        fn command(script: &str) -> Command {
-            let mut c = Command::new("/bin/sh");
-            c.args(["-c", script]).stdin(Stdio::null());
-            c
-        }
-        let limits = Limits {
-            timeout: Duration::from_millis(150),
-            stdout: 4096,
-            stderr: 4096,
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    mod subprocess {
+        use super::*;
+        use std::{
+            os::{fd::OwnedFd, unix::net::UnixStream},
+            time::Instant,
         };
-        assert_eq!(run_process(command("printf '[]'"), limits).unwrap(), b"[]");
-        let error = run_process(
-            command("printf 'fixture-sensitive-error' >&2; exit 1"),
-            limits,
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(!error.contains("fixture-sensitive-error"));
-        for script in [
-            "while :; do :; done",
-            "while :; do printf '0123456789'; done",
-            "while :; do printf '0123456789' >&2; done",
-            // The direct child exits immediately but a background grandchild keeps the
-            // inherited pipe write-ends open; the deadline must still hold.
-            "( while :; do :; done ) & exit 0",
-            "( while :; do printf '0123456789'; done ) & exit 0",
-        ] {
-            let started = Instant::now();
-            assert!(run_process(command(script), limits).is_err());
-            assert!(started.elapsed() < Duration::from_secs(3), "{script}");
+
+        /// Only tests invoke a shell, with finite scripts and no verifier credentials.
+        fn command(script: &str) -> Command {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", script]).stdin(Stdio::null());
+            command
+        }
+
+        #[test]
+        fn drains_both_streams_at_their_caps_and_preserves_exit_status() {
+            let limits = Limits {
+                timeout: Duration::from_secs(3),
+                stdout: 131_073,
+                stderr: 131_072,
+            };
+            let output = run_process(
+                command("printf '%131072s' e >&2 & printf '%131072s!' x; wait"),
+                limits,
+            )
+            .unwrap();
+            assert_eq!(output.len(), 131_073);
+            assert!(output[..131_071].iter().all(|&byte| byte == b' '));
+            assert_eq!(&output[131_071..], b"x!");
+
+            let failed = "printf 'HTTP 403'; printf 'fixture-sensitive-error' >&2; exit 7";
+            let (success, output) = run_process_status(command(failed), limits).unwrap();
+            assert!(!success);
+            assert_eq!(output, b"HTTP 403");
+            assert!(matches!(run_process(command(failed), limits),
+                Err(Error::Invalid(code)) if code == "attestation-authentication-failed"));
+        }
+
+        #[test]
+        fn bounds_each_stream_and_waits_for_exit_even_after_eof() {
+            let limits = Limits {
+                timeout: Duration::from_millis(500),
+                stdout: 4096,
+                stderr: 4096,
+            };
+            for (script, reason) in [
+                ("printf '%4097s' x", "attestation-verifier-output-limit"),
+                ("printf '%4097s' x >&2", "attestation-verifier-output-limit"),
+                (
+                    "exec sleep 5 >/dev/null 2>&1",
+                    "attestation-verifier-timeout",
+                ),
+            ] {
+                let started = Instant::now();
+                let error = run_process(command(script), limits).unwrap_err();
+                assert!(
+                    matches!(&error, Error::Invalid(code) if code == reason),
+                    "{script}: {error}"
+                );
+                assert!(started.elapsed() < Duration::from_secs(3), "{script}");
+            }
+        }
+
+        #[test]
+        fn expired_deadline_prevents_spawning_the_verifier() {
+            let limits = Limits {
+                timeout: Duration::ZERO,
+                ..Limits::default()
+            };
+            let missing = Command::new("/dev/null/not-a-verifier");
+            assert!(
+                matches!(run_process(missing, limits), Err(Error::Invalid(code)) if code == "attestation-verifier-timeout")
+            );
+        }
+
+        #[test]
+        fn terminates_descendants_even_when_the_group_leader_already_exited() {
+            let limits = Limits {
+                timeout: Duration::from_millis(500),
+                stdout: 4096,
+                stderr: 4096,
+            };
+            for (script, reason) in [
+                (
+                    "exec 3<&0; (printf R >&3; exec sleep 5 <&3) & exit 0",
+                    Some("attestation-verifier-timeout"),
+                ),
+                (
+                    "exec 3<&0; (printf R >&3; printf '%4097s' x; exec sleep 5 <&3) & exit 0",
+                    Some("attestation-verifier-output-limit"),
+                ),
+                (
+                    "exec 3<&0; (printf R >&3; exec sleep 5 <&3 >/dev/null 2>&1) & exit 7",
+                    Some("attestation-authentication-failed"),
+                ),
+                (
+                    "exec 3<&0; (printf R >&3; exec sleep 5 <&3 >/dev/null 2>&1) & printf done; exit 0",
+                    None,
+                ),
+            ] {
+                // A separate socket proves the descendant started and released its descriptors,
+                // even when it closes both output pipes independently of the leader.
+                let (mut observer, inherited) = UnixStream::pair().unwrap();
+                observer
+                    .set_read_timeout(Some(Duration::from_secs(1)))
+                    .unwrap();
+                let mut child = command(script);
+                child.stdin(OwnedFd::from(inherited));
+                let started = Instant::now();
+                let result = run_process(child, limits);
+                if let Some(reason) = reason {
+                    assert!(
+                        matches!(&result, Err(Error::Invalid(code)) if code == reason),
+                        "{script}: {result:?}"
+                    );
+                } else {
+                    assert_eq!(result.unwrap(), b"done");
+                }
+                let mut marker = [0];
+                observer.read_exact(&mut marker).unwrap();
+                assert_eq!(&marker, b"R");
+                assert_eq!(observer.read(&mut marker).unwrap(), 0, "{script}");
+                assert!(started.elapsed() < Duration::from_secs(3), "{script}");
+            }
         }
     }
 }
