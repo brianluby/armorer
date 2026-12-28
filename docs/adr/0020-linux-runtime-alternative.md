@@ -1,7 +1,9 @@
 # ADR 0020: a two-host runtime alternative for Linux 0.1.0
 
-Status: **PROPOSED**, 2026-12-27. No edition change, implementation, trust
-approval or release is authorized. The three-host contract remains in force.
+Status: **Accepted for implementation**, 2026-12-27. The owner commissioned
+`native-v4` for Linux. The three-host reader remains in force until the new
+edition is implemented and independently qualified. This decision grants no
+trust approval or release authority.
 
 ## Context
 
@@ -37,8 +39,8 @@ currently approved three-host build and keep the existing readers. This still
 ships only two Linux deliverables, but Mac build availability and review of
 Mac executable bytes gate the common input.
 
-**Proposed alternative.** If Linux releases must not depend on a Mac build,
-qualify a distinct Linux-only edition. This removes one binary and one native
+**Selected alternative.** Qualify a distinct Linux-only edition so Linux
+releases do not depend on a Mac build. This removes one binary and one native
 qualification job, at the cost of coordinated reader, producer, schema and
 approval changes. It cannot provision a Mac host. Making the third member
 optional would silently weaken existing approvals; separate archives per
@@ -52,7 +54,7 @@ versions, not the Armorer binary version.
 | Context kind | Verification context | Native catalog | Runtime distribution | Release inputs manifest | Required hosts |
 | --- | --- | --- | --- | --- | --- |
 | `native-v3` | 3 | 2 | 1 | 1 | Linux x86-64, Linux ARM64, macOS ARM64 |
-| `native-v4` (proposed) | 4 | 3 | 2 | 2 | Linux x86-64, Linux ARM64 |
+| `native-v4` (commissioned) | 4 | 3 | 2 | 2 | Linux x86-64, Linux ARM64 |
 
 ```mermaid
 flowchart LR
@@ -127,8 +129,8 @@ release asset or let a candidate approve itself.
 Before any switch, review both repositories together, including generated
 schemas, examples, library and CLI readers, manifest routing, controller and
 production pins. Under [ADR 0012](0012-pre-release-contract-consolidation.md),
-choose one supported row for the first tag; this proposal does not authorize
-retiring the current row. Preserve historical evidence under its original
+qualify the selected `native-v4` row before the first tag. This decision does
+not retire `native-v3`. Preserve historical evidence under its original
 meaning. If qualification fails, stop. Returning to three hosts requires a
 complete independently approved three-host package, not automatic fallback.
 

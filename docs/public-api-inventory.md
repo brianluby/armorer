@@ -4,8 +4,9 @@ Updated through `8d6a4f18` for the owner's pre-0.1.0 decision
 that the library is a supported public API (see
 [the architecture review](architecture-review-2026-11-16.md#owner-decisions-2026-11-19)
 and [ADR 0016](adr/0016-library-is-a-supported-public-api.md)). This is a
-snapshot, not a contract: it lists what is exported today and recommends what to
-keep. It changes no code.
+pre-migration snapshot, not the final contract. The approved decisions in
+ADR 0016 supersede the original row recommendations below. No exports have
+been removed by this inventory.
 
 ## Summary
 

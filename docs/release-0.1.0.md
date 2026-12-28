@@ -102,7 +102,9 @@ Use the literal names below; catalog revisions are not schema versions.
 | v3 | `verification-context-v3` |
 
 The Rust library is public. [ADR 0016](adr/0016-library-is-a-supported-public-api.md)
-and the [export inventory](public-api-inventory.md) describe a proposed narrower
-supported surface, not an enacted cut. Review [compatibility](compatibility.md)
-before adopting it. The [support and deprecation window](support-policy-draft.md)
-remains undecided.
+defines the approved reduction; the [inventory](public-api-inventory.md) still
+records the pre-migration surface. The [support policy](support-policy-draft.md)
+covers only the latest stable patch of each stream's current released minor.
+Before tagging, update this list after the API migration and independent
+qualification of [native-v4](adr/0020-linux-runtime-alternative.md). The current
+commands and schemas describe the implemented reader, not that future edition.

@@ -48,8 +48,10 @@ pinned source identities.
 
 ## Supported versions and response
 
-Armorer is experimental and has no released version. Fixes land on `main`. No
-supported-version window, response time or bounty is promised yet; see
+Armorer is experimental and has no released version. Fixes land on `main`.
+After release, the [support policy](docs/support-policy-draft.md) maintains the
+latest stable patch in the current released minor only, separately for each
+repository. No response time or bounty is promised; see
 [compatibility](docs/compatibility.md) and the
 [development map](docs/development-status.md) for current limits.
 

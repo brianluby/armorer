@@ -1,31 +1,22 @@
 # Keep the support promise within earned armor
 
-**Draft proposal. Maintenance-window decision pending.** This is preparation for
-[documentation ticket #14](documentation-plan.md), not a published support promise.
-Neither repository has an accepted released support policy at this snapshot.
-Current implemented compatibility remains in [the version guide](compatibility.md).
+**Maintenance and compatibility rules accepted for the first release.** No
+release, catalog combination or platform baseline has yet been qualified.
+See [compatibility](compatibility.md) for the current experimental boundary.
 
-Make the promise precise. Earn each supported path. **This is the way.**
+## Maintain the current released minor only
 
-## Choose the maintenance window
-
-The proposed default maintains the **current released minor line only**, separately
-for Armorer and `armorer-workflows`. The alternative maintains each stream's
-current and previous minor lines. No choice is accepted yet. A prerelease or
-unmerged candidate does not retire a supported released line.
-
-| Decision | Current minor only: proposed default | Current and previous minors: alternative |
-| --- | --- | --- |
-| Routine fixes | Latest stable patch in each current minor line | Latest stable patch in each of the two maintained minor lines |
-| Older patches | Ask the adopter to move to the maintained patch through reviewed catalog/upgrade procedures | Same patch rule within both maintained lines |
-| Backports | No routine backport commitment after a new minor becomes accepted and released | Reviewed backports to the previous minor require its own qualification |
-| Qualification burden | Maintain the accepted current catalog combinations and their complete gates | Maintain separate accepted combinations, tools, hosts and complete gates for both lines |
+Maintain the latest stable patch of the current released minor line, separately
+for Armorer and `armorer-workflows`. Users of older patches should migrate by
+reviewed catalog and upgrade procedures. Routine backports stop when the next
+minor is accepted and released. Prereleases and unmerged candidates do not
+retire a maintained line.
 
 An old release remains an immutable historical artifact. Retention does not
 promise new fixes, continued upstream service availability or evergreen root
 approval. An emergency correction outside the chosen window needs an explicit
 maintainer decision and separately qualified release; it does not silently expand
-the ordinary support window. This draft promises no response SLA or delivery date.
+the ordinary support window. There is no response SLA or delivery date.
 
 Armorer and the workflow repository advance independently. Support belongs to an
 **accepted catalog combination**, not to equal version numbers or arbitrary
@@ -33,8 +24,6 @@ pairings of two maintained releases. Generated callers retain full immutable
 workflow commits; choosing a support window does not authorize moving their pins.
 The [catalog guide](bootstrap-catalog.md) explains the current boundary. Migration
 between two accepted catalogs remains an outstanding operational qualification.
-
-Choose the window. Keep the pins exact. **This is the way.**
 
 ## Declare the interfaces before promising compatibility
 
@@ -49,7 +38,7 @@ SemVer treats `0.y.z` as development with no stable public-API guarantee, and it
 requires changed released contents to receive a new version.
 [Semantic Versioning 2.0.0](https://semver.org/#spec-item-3),
 [major-zero rule](https://semver.org/#spec-item-4).
-The following **additional project convention is proposed**, not inferred from
+The following **project convention is accepted**, not inferred from
 SemVer or from the current `0.1.0` Cargo metadata:
 
 - Within a maintained `0.y` line, patches preserve the declared valid interfaces.
@@ -102,10 +91,8 @@ older system supported. The current guides therefore promise no minimum Linux AB
 or macOS OS version. Windows/musl, container distribution and native crates.io publication keep their
 existing out-of-scope status until separately accepted and qualified.
 
-Before promotion, the maintainer must choose the maintenance window, accept the
-interface/deprecation convention and fill the actual release/catalog/platform
-record. A working private reporting channel and accepted security policy remain
-separate requirements. Link this accepted policy from the release and version
-guide only after those promises and their evidence exist.
+Before promotion, record the qualified release, catalog and platform evidence.
+A working private reporting channel and accepted security policy remain separate
+requirements.
 
 Promise only what the clan can maintain. **This is the way.**
