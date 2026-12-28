@@ -70,13 +70,14 @@ Synthetic fixtures establish no real signature, Apple acceptance or publication.
 The [v0.1 acceptance ledger](v01-acceptance.md) preserves its dated tracker
 snapshot; its pending labels are not current source or ticket-status claims.
 Use [the source map](development-status.md) and [documentation coverage](documentation-coverage.md)
-for the current guide boundary. The [support-policy draft](support-policy-draft.md)
-prepares the missing maintenance/deprecation decision without promising a window.
+for the current guide boundary. The [support policy](support-policy-draft.md)
+covers the current released minor of each stream independently.
 
 Design decisions live in [the ADR directory](adr/). The library's exported surface
 is inventoried in [the public API inventory](public-api-inventory.md), and
-[ADR 0016](adr/0016-library-is-a-supported-public-api.md) proposes the rule that
-protects it.
+[ADR 0016](adr/0016-library-is-a-supported-public-api.md) defines the approved
+pre-tag reduction. [ADR 0020](adr/0020-linux-runtime-alternative.md) defines the
+commissioned two-host runtime, not a qualified distribution.
 Review receipts and rehearsal evidence are retained outside the repository; see
 [the contributor note](../CONTRIBUTING.md#review-receipts-and-rehearsal-evidence)
 for where they live and how to read the earlier tracked copies. The

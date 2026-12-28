@@ -100,9 +100,9 @@ for another minor or major line, is rejected. Plans and journals remain bound to
 the exact version that produced them. See the
 [runtime version boundary](upgrades.md#runtime-version-boundary).
 
-No supported-version/deprecation window is promised yet. A future released
-support policy needs maintainer acceptance and actual platform evidence.
-The [support-policy proposal](support-policy-draft.md) supplies a concrete
-maintenance-window choice, separate version streams, interface/deprecation rules
-and the platform evidence required before promotion. It remains a draft.
+After release, the [support policy](support-policy-draft.md) maintains the
+latest stable patch of the current released minor only, independently for each
+repository. A prerelease does not retire a maintained line. Platform support
+still requires qualification. [ADR 0020](adr/0020-linux-runtime-alternative.md)
+selects a separately versioned Linux runtime; it is not a current reader.
 Keep the experimental boundary explicit. **This is the way.**
