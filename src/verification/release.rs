@@ -1,7 +1,7 @@
 //! Inventory-first authentication of every declared release asset; no fallback or artifact execution.
 use super::{
     context::TrustedReleaseContext,
-    cyclonedx::{OfflineSbomValidator, ValidatedSbom},
+    cyclonedx::{OfflineSbomValidator, ValidatedSbom, qualified_native_validator},
     graph::CargoGraphV2,
     io,
     sigstore::{self, ExpectedAttestation, OfflineVerifier, VerifiedAttestation},
@@ -51,7 +51,7 @@ fn preflight_assets(assets: &[Asset], retained_bytes: u64) -> Result<()> {
 /// Complete authenticated file/graph/schema evidence, distinct from publication or operational acceptance.
 /// A failed required slot produces no result, and ordinary JSON cannot manufacture this result.
 /// ```compile_fail
-/// let proof: armorer::verification::release::AuthenticatedReleaseFiles = serde_json::from_str("{}").unwrap();
+/// let proof: armorer_internal::verification::release::AuthenticatedReleaseFiles = serde_json::from_str("{}").unwrap();
 /// ```
 pub struct AuthenticatedReleaseFiles {
     workspace: tempfile::TempDir,
@@ -73,6 +73,12 @@ impl AuthenticatedReleaseFiles {
     ) -> Result<Self> {
         let started = Instant::now();
         context.validate_at(sigstore::wall_time()?)?;
+        // An archive may be qualified on either Linux host, but release verification
+        // must run on the one whose exact validator was independently approved.
+        require(
+            *context.sbom_validator() == qualified_native_validator()?,
+            "release-sbom-validator-context-mismatch",
+        )?;
         context.bind_verifier(verifier)?;
         require(
             fs::symlink_metadata(directory)?.is_dir(),
@@ -116,12 +122,7 @@ impl AuthenticatedReleaseFiles {
             &inventory.assets,
             inventory_identity.size + inventory_bundle.size,
         )?;
-        inventory.validate_against(
-            context.config(),
-            context.policy(),
-            context.inputs(),
-            sigstore::wall_time()?,
-        )?;
+        context.validate_inventory(&inventory, sigstore::wall_time()?)?;
         // Names are unique after validation; one index replaces the per-asset linear
         // scans below so maximum-scale releases stay inside the verification budget.
         let by_name: BTreeMap<&str, &Asset> = inventory
@@ -404,6 +405,66 @@ fn validate_retained_reference(
     )
 }
 
+/// Authenticate one pre-inventory slot. A partial proof never constructs a release or writer permit.
+pub fn verify_linux_payload(
+    context: &TrustedReleaseContext,
+    verifier: &OfflineVerifier,
+    subject: &Path,
+    bundle: &Path,
+    predicate_asset: Option<&Path>,
+) -> Result<VerifiedAttestation> {
+    context.validate_at(sigstore::wall_time()?)?;
+    context.bind_verifier(verifier)?;
+    let name = subject
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| Error::Invalid("linux-subject-name".into()))?;
+    let predicate = if predicate_asset.is_some() {
+        Predicate::CycloneDxV15
+    } else {
+        Predicate::SlsaProvenanceV1
+    };
+    let (scope, cap) = linux_slot(context, name, predicate, predicate_asset)?;
+    let expected = context.attestation(name, scope, predicate)?;
+    let proof = verifier.verify(subject, &io::identity(subject, cap)?, bundle, &expected)?;
+    if let Some(path) = predicate_asset {
+        require(
+            proof.predicate()
+                == &io::parse::<serde_json::Value>(&io::read_bounded(path, MAX_METADATA)?)?,
+            "authenticated-sbom-predicate-document-mismatch",
+        )?;
+    }
+    context.validate_at(sigstore::wall_time()?)?;
+    Ok(proof)
+}
+
+/// Select the exact approved slot for one pre-inventory subject; a partial or
+/// cross-selection pairing never authenticates. Split out so the security
+/// pairing is testable without native cryptography.
+fn linux_slot(
+    context: &TrustedReleaseContext,
+    name: &str,
+    predicate: Predicate,
+    predicate_asset: Option<&Path>,
+) -> Result<(EvidenceScope, u64)> {
+    if name == INVENTORY_NAME && predicate_asset.is_none() {
+        return Ok((EvidenceScope::Inventory, MAX_METADATA));
+    }
+    let assets = crate::trust::inventory::expected_assets(context.config(), context.policy())?;
+    let role = assets
+        .iter()
+        .find(|asset| asset.name == name)
+        .ok_or_else(|| Error::Invalid("linux-subject-not-selected".into()))?
+        .role;
+    let paired = assets.iter().any(|slot| {
+        slot.predicate == Some(predicate)
+            && matches!(slot.subjects.as_slice(), [subject] if subject == name)
+            && slot.predicate_asset.as_deref()
+                == predicate_asset.and_then(|p| p.file_name()?.to_str())
+    });
+    require(paired, "linux-attestation-slot-mismatch")?;
+    Ok((slot_scope(role, predicate)?, asset_cap(role)))
+}
 /// Map exact role/predicate relationships to independently approved signer scopes.
 fn slot_scope(role: AssetRole, predicate: Predicate) -> Result<EvidenceScope> {
     match (role, predicate) {
@@ -599,6 +660,350 @@ mod tests {
             )
             .is_err()
         );
+    }
+    /// The pre-inventory slot gate accepts only the exact approved pairing; a
+    /// wrong predicate filename or a foreign selection never authenticates.
+    #[test]
+    fn linux_preflight_slot_requires_the_exact_approved_pairing() {
+        use crate::trust::{
+            Review, RunIdentity, Source, WorkflowIdentity,
+            capability::{AdapterId, CapabilityId, Enforcement, adapter_capability},
+            evidence::{Coverage, InputKind, Outcome, StepKind},
+            native::{
+                DistributionFormat, NativeAdapter, NativeCatalogV3, NativePin, NativeTarget,
+                PinMaterial, RuntimeDistributionV2, RuntimeMember,
+            },
+            policy::{SignerRule, TrustBackend, TrustRoots, VerificationMode},
+        };
+        use crate::verification::context::{ContextTrigger, ReleaseExpectations, ReleaseSelection};
+        let now = sigstore::wall_time().unwrap();
+        let review = Review {
+            owner: "fixture-reviewer".into(),
+            rationale: "Synthetic slot-pairing test only; no release acceptance".into(),
+            reviewed_at: now - 60,
+            expires_at: now + 3600,
+            record: ByteIdentity::from_bytes(b"synthetic slot review record"),
+        };
+        let source = Source {
+            repository: "fixture/project".into(),
+            commit: "a".repeat(40),
+            git_ref: "refs/tags/v1.0.0".into(),
+        };
+        let signer = WorkflowIdentity {
+            repository: "fixture/workflows".into(),
+            path: ".github/workflows/release.yml".into(),
+            commit: "b".repeat(40),
+        };
+        let caller = WorkflowIdentity {
+            repository: source.repository.clone(),
+            path: ".github/workflows/release.yml".into(),
+            commit: source.commit.clone(),
+        };
+        let config: crate::config::Config = toml::from_str(
+            "schema_version = 1\nrepository = \"fixture/project\"\ntoolchain = \"1.95.0\"\n\
+             [[deliverables]]\nid = \"app\"\nprofile = \"cli\"\npackage = \"app\"\nbinary = \"app\"\n\
+             targets = [\"x86_64-unknown-linux-gnu\", \"aarch64-unknown-linux-gnu\"]\nfeature_set = \"baseline\"\n\
+             [feature_sets.baseline]\ndefault_features = true\nfeatures = []\n\
+             [policy]\nlicense_file = \"LICENSE\"\nattestations = \"required\"\n",
+        )
+        .unwrap();
+        let lock = crate::config::Lock {
+            schema_version: 1,
+            config_sha256: "c".repeat(64),
+            runtime_version: "0.1.0".into(),
+            workflows: crate::config::WorkflowPin {
+                repository: signer.repository.clone(),
+                commit: signer.commit.clone(),
+            },
+            tools: BTreeMap::new(),
+        };
+        let runtime_source = Source {
+            repository: "fixture/armorer".into(),
+            commit: "e".repeat(40),
+            git_ref: "refs/heads/main".into(),
+        };
+        let distribution = ByteIdentity::from_bytes(b"synthetic two-host runtime archive");
+        let runtime = RuntimeDistributionV2 {
+            schema_version: 2,
+            version: "0.1.0".into(),
+            source: runtime_source.clone(),
+            compiler: "1.95.0".into(),
+            cargo_lock: ByteIdentity::from_bytes(b"synthetic runtime Cargo.lock"),
+            build_workflow: WorkflowIdentity {
+                repository: runtime_source.repository.clone(),
+                path: ".github/workflows/development.yml".into(),
+                commit: runtime_source.commit.clone(),
+            },
+            authentication_record: ByteIdentity::from_bytes(b"synthetic runtime qualification"),
+            distribution: distribution.clone(),
+            members: [NativeTarget::LinuxX86, NativeTarget::LinuxArm]
+                .into_iter()
+                .map(|target| {
+                    (
+                        target,
+                        RuntimeMember {
+                            name: target.runtime_member(),
+                            bytes: ByteIdentity::from_bytes(
+                                &format!("synthetic executed member {:<64}", target.name())
+                                    .into_bytes(),
+                            ),
+                        },
+                    )
+                })
+                .collect(),
+        };
+        let adapters: Vec<NativeAdapter> = [
+            AdapterId::RustNative,
+            AdapterId::CargoCyclonedx,
+            AdapterId::GithubSigstore,
+        ]
+        .into_iter()
+        .map(|id| NativeAdapter {
+            id,
+            capability: adapter_capability(id),
+            config_versions: vec![1],
+            runtime_versions: vec!["0.1.0".into()],
+            workflow: signer.clone(),
+            pins: vec![NativePin {
+                name: "rust-native".into(),
+                version: "1.95.0".into(),
+                kind: InputKind::Tool,
+                format: DistributionFormat::Raw,
+                distribution: ByteIdentity::from_bytes(b"rust-native"),
+                authentication_record: ByteIdentity::from_bytes(b"synthetic tool review"),
+                material: PinMaterial::Exact,
+            }],
+            review: review.clone(),
+        })
+        .collect();
+        // The lock maps each tool name to one pinned distribution; give each adapter its own pin.
+        let mut adapters = adapters;
+        let mut tools = lock.tools.clone();
+        for adapter in &mut adapters {
+            let name = format!("{:?}", adapter.id).to_lowercase();
+            let distribution = ByteIdentity::from_bytes(name.as_bytes());
+            adapter.pins[0].name = name.clone();
+            adapter.pins[0].distribution = distribution.clone();
+            tools.insert(
+                name,
+                crate::config::ToolPin {
+                    version: "1.95.0".into(),
+                    sha256: distribution.sha256.clone(),
+                },
+            );
+        }
+        let lock = crate::config::Lock { tools, ..lock };
+        let catalog = NativeCatalogV3 {
+            schema_version: 3,
+            previous_catalog: None,
+            runtime,
+            adapters: adapters.clone(),
+        };
+        let catalog_identity = ByteIdentity::from_bytes(&serde_json::to_vec(&catalog).unwrap());
+        let inputs = crate::trust::InputIdentity {
+            source: source.clone(),
+            config_sha256: lock.config_sha256.clone(),
+            lock_sha256: "f".repeat(64),
+            cargo_lock_sha256: "1".repeat(64),
+            runtime: distribution,
+            runtime_version: "0.1.0".into(),
+            run: RunIdentity {
+                id: 12,
+                attempt: 1,
+                workflow: signer.clone(),
+            },
+        };
+        let scopes = [
+            (EvidenceScope::FinalArtifact, Predicate::SlsaProvenanceV1),
+            (EvidenceScope::CargoSbomFile, Predicate::SlsaProvenanceV1),
+            (EvidenceScope::SbomPredicate, Predicate::CycloneDxV15),
+            (EvidenceScope::EvidenceFile, Predicate::SlsaProvenanceV1),
+            (EvidenceScope::Inventory, Predicate::SlsaProvenanceV1),
+        ];
+        let policy = crate::trust::policy::VerificationPolicy {
+            mode: VerificationMode::Release,
+            schema_version: 1,
+            repository: source.repository.clone(),
+            sources: vec![source.clone()],
+            signers: scopes
+                .iter()
+                .map(|(scope, predicate)| SignerRule {
+                    predicate: *predicate,
+                    workflow: signer.clone(),
+                    scope: *scope,
+                })
+                .collect(),
+            roots: TrustRoots {
+                backend: TrustBackend::SigstorePublicGood,
+                trusted_root: ByteIdentity::from_bytes(b"synthetic trusted root"),
+                verifier: ByteIdentity::from_bytes(b"synthetic verifier"),
+                verifier_version: "2.102.0".into(),
+                review: review.clone(),
+            },
+            deny_self_hosted_runners: true,
+            supplemental_assets: [(AssetRole::Diagnostic, false)].into(),
+            apple_team: None,
+            historical: vec![],
+            review: review.clone(),
+        };
+        let selections: Vec<ReleaseSelection> =
+            ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
+                .into_iter()
+                .map(|target| {
+                    let selection = crate::trust::evidence::Selection {
+                        deliverable_id: "app".into(),
+                        profile: Profile::Cli,
+                        package: "app".into(),
+                        package_version: "1.0.0".into(),
+                        binary: Some("app".into()),
+                        target: target.into(),
+                        feature_set: "baseline".into(),
+                        default_features: true,
+                        features: vec![],
+                        toolchain: "1.95.0".into(),
+                    };
+                    ReleaseSelection {
+                        selection: selection.clone(),
+                        root_component_name: "app".into(),
+                        evidence_requirements: crate::trust::evidence::EvidenceRequirements {
+                            schema_version: 1,
+                            inputs: inputs.clone(),
+                            selection,
+                            catalog: catalog_identity.clone(),
+                            max_age_seconds: 3600,
+                            steps: [StepKind::Build, StepKind::Package]
+                                .into_iter()
+                                .map(|kind| (kind, signer.clone()))
+                                .collect(),
+                            tools: adapters
+                                .iter()
+                                .map(|adapter| crate::trust::evidence::ToolEvidence {
+                                    name: adapter.pins[0].name.clone(),
+                                    kind: InputKind::Tool,
+                                    version: "1.95.0".into(),
+                                    bytes: adapter.pins[0].distribution.clone(),
+                                    authentication_record: adapter.pins[0]
+                                        .authentication_record
+                                        .clone(),
+                                    observed_at: now - 30,
+                                    max_age_seconds: None,
+                                })
+                                .collect(),
+                            required_coverage: [
+                                CapabilityId::CargoSbom,
+                                CapabilityId::DependencyPolicy,
+                                CapabilityId::PlatformAttestations,
+                            ]
+                            .into_iter()
+                            .map(|capability| Coverage {
+                                capability,
+                                scope: "synthetic baseline coverage".into(),
+                                tested_subject: ByteIdentity::from_bytes(
+                                    b"synthetic coverage subject",
+                                ),
+                                omissions: vec![],
+                                outcome: Outcome::Passed,
+                                enforcement: Enforcement::Enforced,
+                                exception_ids: vec![],
+                            })
+                            .collect(),
+                            allowed_exceptions: vec![],
+                            apple_team: None,
+                            review: review.clone(),
+                        },
+                    }
+                })
+                .collect();
+        let context = TrustedReleaseContext::synthetic(
+            ReleaseExpectations {
+                schema_version: 1,
+                inputs: inputs.clone(),
+                caller_workflow: caller,
+                trigger: ContextTrigger::Push,
+                catalog: catalog_identity,
+                verification_policy: ByteIdentity::from_bytes(b"synthetic policy identity"),
+                native_sbom_validator: ByteIdentity::from_bytes(b"synthetic linux validator"),
+                signers: scopes
+                    .iter()
+                    .map(|(scope, _)| (*scope, signer.clone()))
+                    .collect(),
+                selections,
+                review: review.clone(),
+            },
+            config,
+            lock,
+            catalog,
+            runtime_source,
+            policy,
+            [
+                "app--x86_64-unknown-linux-gnu--baseline",
+                "app--aarch64-unknown-linux-gnu--baseline",
+            ]
+            .into_iter()
+            .map(|key| (key.to_string(), vec![]))
+            .collect(),
+        );
+        context.validate_at(now).unwrap();
+        let final_name = "app--x86_64-unknown-linux-gnu--baseline.tar.gz";
+        let sbom = "app--x86_64-unknown-linux-gnu--baseline.cdx.json";
+        let predicate = Path::new(sbom);
+        // The approved distributable SBOM slot pairs the exact predicate filename.
+        let (scope, cap) = linux_slot(
+            &context,
+            final_name,
+            Predicate::CycloneDxV15,
+            Some(predicate),
+        )
+        .unwrap();
+        assert_eq!(scope, EvidenceScope::SbomPredicate);
+        assert_eq!(cap, MAX_ASSET);
+        // The provenance slot for the same subject needs no predicate asset.
+        let (scope, _) =
+            linux_slot(&context, final_name, Predicate::SlsaProvenanceV1, None).unwrap();
+        assert_eq!(scope, EvidenceScope::FinalArtifact);
+        // The inventory slot is fixed and needs no predicate asset.
+        let (scope, cap) =
+            linux_slot(&context, INVENTORY_NAME, Predicate::SlsaProvenanceV1, None).unwrap();
+        assert_eq!(scope, EvidenceScope::Inventory);
+        assert_eq!(cap, MAX_METADATA);
+        let mismatch = |name: &str, predicate_type, asset: Option<&Path>| {
+            matches!(
+                linux_slot(&context, name, predicate_type, asset),
+                Err(Error::Invalid(code)) if code == "linux-attestation-slot-mismatch"
+            )
+        };
+        // A wrong predicate filename never pairs, even for the right subject.
+        assert!(mismatch(
+            final_name,
+            Predicate::CycloneDxV15,
+            Some(Path::new(
+                "app--aarch64-unknown-linux-gnu--baseline.cdx.json"
+            ))
+        ));
+        // Offering the SBOM predicate without its document never pairs.
+        assert!(mismatch(final_name, Predicate::CycloneDxV15, None));
+        // A provenance bundle cannot borrow the SBOM slot's predicate document.
+        assert!(mismatch(
+            final_name,
+            Predicate::SlsaProvenanceV1,
+            Some(predicate)
+        ));
+        // The other selection's distributable is not this subject's slot.
+        assert!(mismatch(
+            "app--aarch64-unknown-linux-gnu--baseline.tar.gz",
+            Predicate::CycloneDxV15,
+            Some(predicate)
+        ));
+        // A subject outside the approved selection is refused before any pairing.
+        assert!(matches!(
+            linux_slot(
+                &context,
+                "unapproved--x86_64-unknown-linux-gnu--baseline.tar.gz",
+                Predicate::SlsaProvenanceV1,
+                None
+            ),
+            Err(Error::Invalid(code)) if code == "linux-subject-not-selected"
+        ));
     }
     #[test]
     /// Swapping an SBOM predicate onto another evidence role cannot change its independent signer scope.

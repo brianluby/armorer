@@ -6,6 +6,7 @@ use armorer::{
     plan::Disposition,
     upgrade::{self, merge::Decision},
 };
+use armorer_internal as armorer;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,

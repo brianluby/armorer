@@ -6,6 +6,9 @@ Know your task. Take the guide that serves it. Keep the evidence close.
 
 ## Learn the craft
 
+Start with the [draft Linux 0.1.0 release notes](release-0.1.0.md) for first-tag
+scope, local recovery, independent verification and all 30 schema versions.
+
 Read [onboarding](onboarding.md) for your first inspection, then
 [the CLI reference](cli-reference.md) for exact commands and status codes.
 Use [the profile walkthrough](profiles.md) for library, CLI and service selections.
@@ -67,13 +70,14 @@ Synthetic fixtures establish no real signature, Apple acceptance or publication.
 The [v0.1 acceptance ledger](v01-acceptance.md) preserves its dated tracker
 snapshot; its pending labels are not current source or ticket-status claims.
 Use [the source map](development-status.md) and [documentation coverage](documentation-coverage.md)
-for the current guide boundary. The [support-policy draft](support-policy-draft.md)
-prepares the missing maintenance/deprecation decision without promising a window.
+for the current guide boundary. The [support policy](support-policy-draft.md)
+covers the current released minor of each stream independently.
 
 Design decisions live in [the ADR directory](adr/). The library's exported surface
 is inventoried in [the public API inventory](public-api-inventory.md), and
-[ADR 0016](adr/0016-library-is-a-supported-public-api.md) proposes the rule that
-protects it.
+[ADR 0016](adr/0016-library-is-a-supported-public-api.md) defines the approved
+pre-tag reduction. [ADR 0020](adr/0020-linux-runtime-alternative.md) defines the
+commissioned two-host runtime, not a qualified distribution.
 Review receipts and rehearsal evidence are retained outside the repository; see
 [the contributor note](../CONTRIBUTING.md#review-receipts-and-rehearsal-evidence)
 for where they live and how to read the earlier tracked copies. The
@@ -89,7 +93,7 @@ and resolved-feature review (`reviews/2026-10-02-pr21-resolved-features.md`), th
 the evidence and lock continuation (`reviews/2026-10-03-pr21-evidence-and-locks.md`).
 The contributor repair record (`reviews/2026-10-03-pr23-schema-guide.md`)
 retains the failing literal command and #23's validated 24-schema correction.
-The current contributor procedure stages all 26 schemas; #23 is superseded.
+The current contributor procedure stages all 30 schemas; #23 is superseded.
 The separate workflow prerequisite review (`reviews/2026-10-02-workflow-prerequisites.md`)
 and integration continuation (`reviews/2026-10-03-workflow-integration.md`)
 retain the source and qualification boundary behind the operational preparation.

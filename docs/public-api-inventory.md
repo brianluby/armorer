@@ -1,25 +1,52 @@
 # Public API inventory of the `armorer` library crate
 
-Taken at `origin/main` `9244948` (2026-11-19) for the owner's pre-0.1.0 decision
+## Supported pre-tag surface
+
+The supported crate exposes **171 non-module items**: 107 structs, 37 enums,
+26 functions and one type alias. This count follows public rustdoc re-exports
+through the implementation crate and excludes methods and fields. The previous
+221-item snapshot below predates both the reduction and the new Linux types.
+
+The [public crate root](../src/api.rs) lists the supported imports. Keep local
+bootstrap, upgrade and configuration operations, catalog loaders v2–v4, plan
+and workspace records, trust documents, manifest readers, offline proofs and
+historical verification. Versioned documents stay exhaustive. Match `Error`
+with a wildcard and use its stable `code()` categories, not message wording.
+The Linux edition adds `ReleaseExpectationsV4`, `NativeCatalogV3`,
+`RuntimeDistributionV2`, `ReleaseInputsManifestV2` and the explicit `NativeV4`
+selector. `Compatibility` and `PinChange` are named upgrade plan field types.
+
+The nonpublishable `armorer-internal` package holds the implementation used by
+the binary and tests. Its provider clients, publication controller, pin and
+freshness helpers, arbitrary-byte catalog authentication, discovery routines,
+path primitives and test/fuzz features are **not** exports of `armorer`. The
+public publication module retains only the policy, plan, approval document and
+approval kind. No registry publication is implied.
+
+## Historical inventory before the reduction
+
+Updated through `8d6a4f18` for the owner's pre-0.1.0 decision
 that the library is a supported public API (see
 [the architecture review](architecture-review-2026-11-16.md#owner-decisions-2026-11-19)
 and [ADR 0016](adr/0016-library-is-a-supported-public-api.md)). This is a
-snapshot, not a contract: it lists what is exported today and recommends what to
-keep. It changes no code.
+pre-migration snapshot, not the final contract. The approved decisions in
+ADR 0016 supersede the original row recommendations below. No exports have
+been removed by this inventory.
 
 ## Summary
 
 - **29 modules are exported**, 10 at the top (`bootstrap`, `catalog`, `ci_policy`, `config`, `discovery`, `init`, `plan`, `trust`, `upgrade`, `verification`) and 19 below them, plus 3 items at the crate root (`Error`, `Result`, `safe_path`).
-- **217 exported items** in the default build: 110 structs, 38 enums, 46 functions, 22 constants, 1 type alias, 0 traits. Under them sit 118 public inherent methods on 47 types, 548 public fields on 93 structs and 167 enum variants.
+- **221 exported items** in the default build: 110 structs, 38 enums, 48 functions, 24 constants, 1 type alias, 0 traits. Under them sit 118 public inherent methods on 47 types, 548 public fields on 93 structs and 167 enum variants.
 - Features add 10 more: `test-predecessor` exposes 3 catalog items; `fuzzing` exposes a `#[doc(hidden)]` module `fuzzing` with 7 functions.
-- Outside users, by item name: 16 only the binary, 50 binary and tests, 71 only tests, 80 nobody by name. Nothing under `fuzz/` uses anything but `armorer::fuzzing`.
-- Main finding: the surface follows the binary and the tests, not a design. Only 66 of 217 items are named by `src/main.rs`; 71 exist for tests alone.
+- The usage annotations below are an adoption aid, not a count of downstream callers. A test-only reference does not by itself justify removing an item. Nothing under `fuzz/` uses anything but `armorer::fuzzing`.
 - All 38 public enums and all 93 structs with public fields are exhaustive; the crate has no `#[non_exhaustive]`. Any later field or variant is an incompatible change (section 3).
 - `Error` is an exhaustive 11-variant enum with free-text `String` payloads (section 4).
 - Pinned third-party versions and digests are exported as constants (section 5). Changing a constant's value does not break compilation, so it is not an incompatible change under Cargo's rules; whether callers may rely on the values is a contract decision for the owner.
-- A binary and an integration test are separate crates, so `restrict` below cannot be done with `pub(crate)` alone for the 71 + 16 items they use; see "Reading the tables".
+- A binary and an integration test are separate crates, so `restrict` below cannot be done with `pub(crate)` alone for items they use; see "Reading the tables".
 
 ## Method
+
+The default rustdoc JSON walk was repeated at `8d6a4f18`. Compared with `9244948`, it adds two catalog constants and two loaders. Integration tests name all four; the binary still uses `reviewed_v2`. The feature comparison and HTML cross-check below describe the original snapshot.
 
 Nightly was installed (`nightly-aarch64-apple-darwin`, rustc 1.101.0-nightly 2026-09-30), so the surface was read from rustdoc JSON, not from source alone. `rust-toolchain.toml` pins 1.95.0, so the nightly `cargo` had to come first on `PATH`:
 
@@ -62,15 +89,16 @@ Data types that mirror a versioned document (`schemas/*.json`) are `keep` here, 
 | `Plan` (18 public fields; methods `drift`, `release_blockers`, `digest`), `Change` (8), `Receipt` (8) | struct x3 | bin, tests; `Receipt` none by name (returned by `apply`) | keep |
 | `inspect`, `inspect_managed`, `load_plan`, `apply`, `recover` | function x5 | bin, tests | keep |
 
-## `armorer::catalog` (19 items; 3 more under `test-predecessor`)
+## `armorer::catalog` (23 items; 3 more under `test-predecessor`)
 
 | Item | Kind | Users | Recommendation |
 | --- | --- | --- | --- |
-| `WORKFLOW_REPOSITORY`, `WORKFLOW_COMMIT_V2`, `TOOLS_SHA256` | const x3 | tests | restrict: a repository name, a pinned commit and a digest that change with each catalog revision |
+| `WORKFLOW_REPOSITORY`, `WORKFLOW_COMMIT_V2`, `WORKFLOW_COMMIT_V3`, `WORKFLOW_COMMIT_V4`, `TOOLS_SHA256` | const x5 | tests | restrict: catalog pins, not caller inputs |
 | `RUNTIME_VERSION` | const | none | restrict: the runtime contract the catalogs freeze (`"0.1.0"`). It is not the crate version: patch releases keep it, so a catalog renders the same lock bytes across a patch line (`src/runtime.rs`) |
 | `CATALOG_REVIEWED_ON`, `REVIEW_WINDOW_DAYS` | const x2 | bin, tests | restrict: freshness policy for the CLI warning |
 | `Freshness` (4 public fields), `freshness_at`, `freshness_now`, `stale_warning`, `with_review_blocker` | struct, function x4 | bin (not `freshness_at`, `Freshness`), tests | restrict: CLI reporting |
-| `AuthenticatedCatalog` (opaque; methods `managed_paths`, `selected_paths`, `tools`, `render_lock`, `caller_workflows`), `reviewed_v2` | struct, function | bin | keep |
+| `AuthenticatedCatalog` (opaque; methods `managed_paths`, `selected_paths`, `tools`, `render_lock`, `caller_workflows`), `reviewed_v2` | struct, function | `reviewed_v2`: bin, tests; `AuthenticatedCatalog`: returned, not named | keep |
+| `reviewed_v3`, `reviewed_v4` | function x2 | tests | keep: explicit upgrade catalogs, not new defaults |
 | `Tool`, `Distribution` (3 public fields each) | struct x2 | none by name; reachable through `AuthenticatedCatalog::tools` | keep |
 | `authenticate` | function | tests | decide: may a caller authenticate its own catalog bytes, or only the compiled one? |
 | `compiled_ids`, `reviewed_for`, `all_managed_paths` | function x3 | tests | restrict |
@@ -185,7 +213,7 @@ Public trait implementations are also part of the contract. Of the 148 structs a
 
 ## 5. Unintended or risky to freeze
 
-- **Pinned third-party versions and digests as constants.** `catalog::TOOLS_SHA256`, `catalog::WORKFLOW_COMMIT_V2`, `catalog::WORKFLOW_REPOSITORY`, `catalog::RUNTIME_VERSION` (`"0.1.0"`, the frozen runtime contract, which patch releases keep and which is not the crate version), `catalog::CATALOG_REVIEWED_ON` and `REVIEW_WINDOW_DAYS`, `verification::cyclonedx::{VALIDATOR_VERSION, VALIDATOR_SOURCE}` and `verification::sigstore::VERIFIER_VERSION`. Most of these change with a reviewed bump. Changing a value keeps the `&str` signature and compiles for every caller, so it is not an incompatible change under Cargo's rules; it is a behavioral change that needs the maintainer's judgment. The decision for the owner is what the values promise: exported as "the current reviewed pin", they may move in any release; a caller must not treat one as fixed. `RUNTIME_VERSION` and the document identifiers are different: their values are already governed by the runtime rule and ADR 0012.
+- **Pinned third-party versions and digests as constants.** `catalog::TOOLS_SHA256`, `catalog::WORKFLOW_COMMIT_V2`, `catalog::WORKFLOW_COMMIT_V3`, `catalog::WORKFLOW_COMMIT_V4`, `catalog::WORKFLOW_REPOSITORY`, `catalog::RUNTIME_VERSION` (`"0.1.0"`, the frozen runtime contract, which patch releases keep and which is not the crate version), `catalog::CATALOG_REVIEWED_ON` and `REVIEW_WINDOW_DAYS`, `verification::cyclonedx::{VALIDATOR_VERSION, VALIDATOR_SOURCE}` and `verification::sigstore::VERIFIER_VERSION`. Most of these change with a reviewed bump. Changing a value keeps the `&str` signature and compiles for every caller, so it is not an incompatible change under Cargo's rules; it is a behavioral change that needs the maintainer's judgment. The decision for the owner is what the values promise: exported as "the current reviewed pin", they may move in any release; a caller must not treat one as fixed. `RUNTIME_VERSION` and the document identifiers are different: their values are already governed by the runtime rule and ADR 0012.
 - **Test-only items behind a feature.** `catalog::{reviewed, WORKFLOW_COMMIT, WORKFLOW_COMMIT_TEST_WIDE}` exist for migration tests (ADR 0012 rule 3). The dev-dependency `armorer = { path = ".", features = ["test-predecessor"] }` turns the feature on for `cargo test` only. A downstream user who enables `test-predecessor` gets a surface the docs call test-only, so the feature name itself is exposed.
 - **The `fuzzing` feature.** `armorer::fuzzing` is `#[doc(hidden)]` and compiled only with `--features fuzzing`; its 7 functions (`ci_policy`, `config_toml`, `http_response`, `lock_toml`, `sigstore_bundle`, `trust_json`, `verification_json`) exist for `fuzz/`. `doc(hidden)` does not remove them from Cargo's compatibility rules. The `fuzz/` crate depends on the feature; no one else should.
 - **Internal file names and contract identifiers.** `init::{CONFIG_PATH, POLICY_DRAFT_PATH, CONTRACT, SCHEMA_VERSION}`, `manifest::{CONTRACT, MAX_MANIFEST}`, `inventory::{INVENTORY_NAME, INVENTORY_BUNDLE_NAME}`, `context::FEATURE_CONTEXT_NAME`, `native::MAX_NATIVE_MEMBER`, `config::{VERSION, MAX_CODE_OWNERS, TARGETS}`. The `.armorer/` state, journal and ownership paths are `pub(crate)` and not exported.
@@ -198,8 +226,8 @@ Public trait implementations are also part of the contract. Of the 148 structs a
 
 ## 6. What could not be determined
 
-- Users outside this repository. No external adopter is known, `examples/` and `.github/` contain no Rust that imports the crate, and the two pilots (Momus, Rusty Brain) have not started; this inventory cannot see them.
-- Items that are used without being named (a returned value, an inferred type, a field) show as "none". The "none" count of 80 is an upper bound on dead exports: many of them are field or return types of items that are used (for example the 19 `trust` types above).
+- Users outside this repository, including the Momus and Rusty Brain pilots. A workflow adoption is not evidence of direct Rust library usage.
+- Items used without being named (a returned value, an inferred type, a field) show as "none". Many are field or return types of items that are used (for example the 19 `trust` types above).
 - Whether a method signature or trait bound would pass a semver check. Only names, kinds, field counts and variant counts were recorded, not full signatures; a signature-level baseline needs the rustdoc JSON itself or `cargo-semver-checks`.
 - Auto-trait and layout properties (`Send`, `Sync`, `Unpin`, size) of exported types. They are also part of Cargo's compatibility rules and were not examined.
 - Whether `docs.rs` or any consumer reads the `fuzzing` and `test-predecessor` features. Nothing in the repository documents them as public.

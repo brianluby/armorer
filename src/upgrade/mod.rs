@@ -5,7 +5,9 @@ mod plan;
 mod rollback;
 mod state;
 mod transaction;
-pub use plan::{Change, Plan, SourceFormat, inspect, load_plan, validate_fresh};
+pub use plan::{
+    Change, Compatibility, PinChange, Plan, SourceFormat, inspect, load_plan, validate_fresh,
+};
 pub use rollback::{Restore, RollbackPlan, inspect_rollback, load_rollback_plan};
 pub use transaction::{Receipt, apply, apply_rollback, recover};
 

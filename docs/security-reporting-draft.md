@@ -59,8 +59,10 @@ runtime security boundary was crossed.
 
 Armorer remains experimental before v0.1. Current compatibility limits are in
 [the version guide](compatibility.md), and implementation boundaries are in
-[the source map](development-status.md). No supported-version window, response SLA,
-bounty or completion deadline is promised by this draft.
+[the source map](development-status.md). After release, the
+[support policy](support-policy-draft.md) maintains the latest stable patch in
+the current released minor only, separately for each repository. No response
+SLA, bounty or completion deadline is promised by this draft.
 
 The maintainer must accept the reporting channel and policy, triage scope and
 disclosure process before publication. An accepted report still needs reproduced

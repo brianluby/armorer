@@ -21,4 +21,6 @@ armorer publication --manifest manifest.json --expect-manifest-sha256 '<independ
   from flags into one reviewed file. Use it instead of, never together with, the
   individual input flags.
 
-The schema is `armorer schema release-inputs-manifest`.
+The schema is `armorer schema release-inputs-manifest`. The Linux example
+`manifest-linux.example.json` instead requires version 2 and `native-v4`;
+use `armorer schema release-inputs-manifest-v2`. Do not mix editions.

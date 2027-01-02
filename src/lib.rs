@@ -4,7 +4,7 @@
 //! it does not compile repository code, resolve the dependency graph, or install tools.
 //!
 //! ```
-//! use armorer::config::repository_name;
+//! use armorer_internal::config::repository_name;
 //! assert!(repository_name("example/my-project"));
 //! assert!(!repository_name("https://example.invalid/project"));
 //! ```
@@ -32,6 +32,7 @@ use std::path::{Component, Path, PathBuf};
 
 /// Stable machine-readable failures. Values from configuration are not echoed.
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum Error {
     #[error("local filesystem operation failed: {0}")]
     Io(#[from] std::io::Error),

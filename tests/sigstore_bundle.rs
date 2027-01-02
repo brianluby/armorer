@@ -1,4 +1,4 @@
-use armorer::verification::bundle::load_one;
+use armorer_internal::verification::bundle::load_one;
 use std::{fs, path::Path};
 
 #[test]
@@ -84,7 +84,7 @@ fn multiple_entries_unknown_fields_and_nested_duplicate_keys_cannot_select_a_ver
 #[test]
 /// Reject ambiguity within signed bytes and explicit download wrappers before invoking gh.
 fn signed_payload_duplicates_and_download_ambiguity_are_rejected_before_verification() {
-    use armorer::verification::bundle::load_download;
+    use armorer_internal::verification::bundle::load_download;
     use base64::{Engine, engine::general_purpose::STANDARD};
     let original: serde_json::Value =
         serde_json::from_slice(&fs::read(fixture()).unwrap()).unwrap();

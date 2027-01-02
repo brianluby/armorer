@@ -3,6 +3,7 @@ use armorer::{
     plan::Disposition,
     safe_path,
 };
+use armorer_internal as armorer;
 use std::{fs, path::Path, process::Command};
 use tempfile::TempDir;
 

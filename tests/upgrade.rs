@@ -3,6 +3,7 @@ use armorer::{
     plan::Disposition,
     upgrade::{self, merge::Decision},
 };
+use armorer_internal as armorer;
 mod support;
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
 /// Load the fixture lock against the current configuration byte identity.
@@ -1189,6 +1190,46 @@ fn upgrade_v2_bootstrap_to_v3_moves_only_the_workflow_pin() {
             .changes
             .iter()
             .all(|c| c.decision == Decision::Unchanged)
+    );
+}
+
+#[test]
+fn linux_successor_keeps_the_default_and_moves_both_callers_with_the_lock() {
+    let root = fixture("cli");
+    bootstrap(root.path());
+    let before = snapshot(root.path());
+    let plan = upgrade::inspect(
+        root.path(),
+        &root.path().join(POLICY),
+        "bootstrap-v5",
+        &[],
+        false,
+    )
+    .unwrap();
+    assert_eq!(plan.source_catalog.as_ref().unwrap().id, "bootstrap-v2");
+    assert!(plan.pin_changes.is_empty());
+    assert_eq!(before, snapshot(root.path()));
+    upgrade::apply(root.path(), &plan, &plan.plan_sha256).unwrap();
+    for leaf in [
+        "armorer.lock",
+        ".github/workflows/armorer-build.yml",
+        ".github/workflows/armorer-ci.yml",
+    ] {
+        assert!(
+            fs::read_to_string(root.path().join(leaf))
+                .unwrap()
+                .contains("147abef5adea80650a9fd598610d02dac7d5d77d")
+        );
+    }
+    assert!(
+        upgrade::inspect(
+            root.path(),
+            &root.path().join(POLICY),
+            "bootstrap-v4",
+            &[],
+            false
+        )
+        .is_err()
     );
 }
 

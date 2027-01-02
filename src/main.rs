@@ -3,6 +3,7 @@ use armorer::{
     Error, Result,
     config::{Config, Lock},
 };
+use armorer_internal as armorer;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use serde_json::json;
 use std::{io::Write, path::PathBuf};
@@ -82,6 +83,25 @@ enum Operation {
     VerifyRelease {
         #[command(flatten)]
         inputs: ReleaseArgs,
+    },
+    /// Authenticate a native-v4 archive or a single rehearsal bundle, never a release.
+    VerifyLinuxInput {
+        #[arg(long)]
+        trusted_inputs: PathBuf,
+        #[arg(long)]
+        expect_context_sha256: String,
+        #[arg(long, conflicts_with_all = ["subject", "bundle", "gh", "trusted_root", "predicate_asset"])]
+        archive: Option<PathBuf>,
+        #[arg(long, required_unless_present = "archive")]
+        subject: Option<PathBuf>,
+        #[arg(long, required_unless_present = "archive")]
+        bundle: Option<PathBuf>,
+        #[arg(long, required_unless_present = "archive")]
+        gh: Option<PathBuf>,
+        #[arg(long, required_unless_present = "archive")]
+        trusted_root: Option<PathBuf>,
+        #[arg(long)]
+        predicate_asset: Option<PathBuf>,
     },
     /// Explicitly compare independently approved historical bytes; establishes no provenance authentication.
     VerifyHistoricalBytes {
@@ -259,6 +279,10 @@ enum PublicationOperation {
         #[arg(long)]
         expect_approval_sha256: String,
         #[arg(long)]
+        observer_home: PathBuf,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        deployment_id: u64,
+        #[arg(long)]
         state_directory: PathBuf,
     },
     /// Publish only the separately approved exact draft after fresh served-byte and mutable checks.
@@ -267,6 +291,10 @@ enum PublicationOperation {
         approval: PathBuf,
         #[arg(long)]
         expect_approval_sha256: String,
+        #[arg(long)]
+        observer_home: PathBuf,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
+        deployment_id: u64,
         #[arg(long)]
         state_directory: PathBuf,
     },
@@ -283,12 +311,14 @@ enum PublicationOperation {
 #[derive(Clone, Copy, ValueEnum)]
 enum ContextKind {
     NativeV3,
+    NativeV4,
 }
 
 impl From<ContextKind> for ReleaseContextKind {
     fn from(kind: ContextKind) -> Self {
         match kind {
             ContextKind::NativeV3 => Self::NativeV3,
+            ContextKind::NativeV4 => Self::NativeV4,
         }
     }
 }
@@ -374,6 +404,10 @@ enum SchemaKind {
     NativeCatalogV2,
     RuntimeDistributionV1,
     VerificationContextV3,
+    VerificationContextV4,
+    RuntimeDistributionV2,
+    NativeCatalogV3,
+    ReleaseInputsManifestV2,
     CargoGraphV2,
     UpgradePlan,
     UpgradeRollback,
@@ -445,6 +479,9 @@ fn open_trusted_context(
         ReleaseContextKind::NativeV3 => {
             TrustedReleaseContext::open_native_v3(trusted_inputs, expect_context_sha256)
         }
+        ReleaseContextKind::NativeV4 => {
+            TrustedReleaseContext::open_native_v4(trusted_inputs, expect_context_sha256)
+        }
     }
 }
 
@@ -502,7 +539,7 @@ fn run(cli: Cli) -> Result<(serde_json::Value, i32)> {
             // variant must be handled here at compile time instead of reaching a panic.
             // Authenticate an independent action before reading credentials; inspect and
             // recovery are GET-only.
-            let (state_directory, owner_home, read_only, approval) = match &operation {
+            let (state_directory, owner_home, deployment_id, approval) = match &operation {
                 PublicationOperation::Plan => {
                     return Ok((
                         with_inputs_manifest(
@@ -520,22 +557,24 @@ fn run(cli: Cli) -> Result<(serde_json::Value, i32)> {
                 | PublicationOperation::RecoverPublished {
                     state_directory,
                     owner_home,
-                } => (state_directory, owner_home.as_deref(), true, None),
+                } => (state_directory, owner_home.as_deref(), None, None),
                 PublicationOperation::Stage {
                     state_directory,
                     approval,
                     expect_approval_sha256,
-                    ..
+                    observer_home,
+                    deployment_id,
                 }
                 | PublicationOperation::Publish {
                     state_directory,
                     approval,
                     expect_approval_sha256,
-                    ..
+                    observer_home,
+                    deployment_id,
                 } => (
                     state_directory,
-                    None,
-                    false,
+                    Some(observer_home.as_path()),
+                    Some(*deployment_id),
                     Some(ApprovedPublication::open(
                         approval,
                         expect_approval_sha256,
@@ -544,7 +583,17 @@ fn run(cli: Cli) -> Result<(serde_json::Value, i32)> {
                     )?),
                 ),
             };
-            let client = if read_only {
+            let client = if let Some(id) = deployment_id {
+                let home =
+                    owner_home.ok_or_else(|| Error::Invalid("missing-observer-home".into()))?;
+                NativeGithub::open(
+                    &inputs.gh,
+                    &publication.release_attestation_root,
+                    &policy,
+                    home,
+                    id,
+                )?
+            } else {
                 let home = owner_home
                     .map(PathBuf::from)
                     .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
@@ -557,8 +606,6 @@ fn run(cli: Cli) -> Result<(serde_json::Value, i32)> {
                     &policy,
                     &home,
                 )?
-            } else {
-                NativeGithub::open(&inputs.gh, &publication.release_attestation_root, &policy)?
             }
             .bind_repository(&context, &policy)?;
             let mut controller =
@@ -722,6 +769,50 @@ fn run(cli: Cli) -> Result<(serde_json::Value, i32)> {
             warn_if_catalog_stale();
             Ok((value, 0))
         }
+        Operation::VerifyLinuxInput {
+            trusted_inputs,
+            expect_context_sha256,
+            archive,
+            subject,
+            bundle,
+            gh,
+            trusted_root,
+            predicate_asset,
+        } => {
+            use armorer::verification::{
+                context::TrustedReleaseContext, runtime::ApprovedRuntimeFiles,
+                sigstore::OfflineVerifier,
+            };
+            let context =
+                TrustedReleaseContext::open_native_v4(&trusted_inputs, &expect_context_sha256)?;
+            let mut result = json!({"context":context.identity(),"cryptographic_release_authenticated":false,"publication_authorized":false});
+            if let Some(archive) = archive {
+                let runtime = ApprovedRuntimeFiles::open(&archive, &context)?;
+                let _ = runtime.native_executable()?;
+                result["runtime"] = json!(runtime.distribution_identity());
+            } else if let (Some(subject), Some(bundle), Some(gh), Some(root)) =
+                (subject, bundle, gh, trusted_root)
+            {
+                let verifier = OfflineVerifier::open(
+                    &trusted_inputs.join("verification-policy.json"),
+                    &context.policy_identity().sha256,
+                    &gh,
+                    &root,
+                )?;
+                let proof = armorer::verification::release::verify_linux_payload(
+                    &context,
+                    &verifier,
+                    &subject,
+                    &bundle,
+                    predicate_asset.as_deref(),
+                )?;
+                result["subject"] = json!(proof.subject());
+                result["bundle"] = json!(proof.bundle());
+            } else {
+                return Err(Error::Invalid("incomplete-linux-preflight".into()));
+            }
+            Ok((result, 0))
+        }
         Operation::VerifyRelease { inputs } => {
             let inputs = inputs.resolve()?;
             // Authenticate independent intent before reading a release or opening
@@ -837,6 +928,18 @@ fn run(cli: Cli) -> Result<(serde_json::Value, i32)> {
                 }
                 SchemaKind::VerificationContextV3 => {
                     schemars::schema_for!(armorer::verification::context::ReleaseExpectationsV3)
+                }
+                SchemaKind::ReleaseInputsManifestV2 => {
+                    schemars::schema_for!(armorer::verification::manifest::ReleaseInputsManifestV2)
+                }
+                SchemaKind::NativeCatalogV3 => {
+                    schemars::schema_for!(armorer::trust::native::NativeCatalogV3)
+                }
+                SchemaKind::RuntimeDistributionV2 => {
+                    schemars::schema_for!(armorer::trust::native::RuntimeDistributionV2)
+                }
+                SchemaKind::VerificationContextV4 => {
+                    schemars::schema_for!(armorer::verification::context::ReleaseExpectationsV4)
                 }
                 SchemaKind::CargoGraphV2 => {
                     schemars::schema_for!(armorer::verification::graph::CargoGraphV2)

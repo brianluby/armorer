@@ -169,10 +169,10 @@ authentication are separate requirements.
 | Capability and catalog | `capability-config`, `catalog`, `capability-observation` |
 | Lifecycle and publication | `lifecycle-record`, `github-receipt`, `publish-set`, `registry-receipt`, `publication-policy`, `publication-plan`, `publication-approval` |
 | Initialization, bootstrap and upgrades | `init-proposal`, `ci-policy`, `bootstrap-plan`, `upgrade-plan`, `upgrade-rollback` |
-| Graph and native contexts | `cargo-graph-v2`, `native-catalog-v2`, `runtime-distribution-v1`, `verification-context-v3` |
-| Release inputs | `release-inputs-manifest` |
+| Graph and native contexts | `cargo-graph-v2`, `native-catalog-v2`, `runtime-distribution-v1`, `verification-context-v3`, `native-catalog-v3`, `runtime-distribution-v2`, `verification-context-v4` |
+| Release inputs | `release-inputs-manifest`, `release-inputs-manifest-v2` |
 
-There are 26 schema names on main. JSON examples under
+There are 30 schema names. JSON examples under
 [trust-v1](../examples/trust-v1/README.md) are synthetic contract fixtures.
 
 ## Read the exit status
@@ -250,6 +250,7 @@ Main also provides the following explicit interfaces:
 | `bootstrap` | `plan`, `check`, `apply`, `recover`; [five-file procedure and optional files](bootstrap-v2.md) |
 | `upgrade` | `plan`, `apply`, `recover`, `rollback-plan`, `rollback-apply`; [reviewed migration](upgrades.md) |
 | `verify-release` | Independently approved context, exact assets and required bundles; [complete verifier](verify-release-cli.md); `--manifest` replaces the seven input flags |
+| `verify-linux-input` | [Linux issuer preflight](verify-release-cli.md#linux-issuer-preflight); a single slot or runtime, never release acceptance |
 | `verify-historical-bytes` | Explicit independently approved historical policy; [weaker byte comparison](historical-verification.md) |
 | `publication` | `plan`, `inspect`, `stage`, `publish`, `recover-published`; [owned-draft controller and native limits](owned-draft-controller-v1.md) |
 

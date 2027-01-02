@@ -1,0 +1,11 @@
+{
+  "schema_version": 2,
+  "contract": "armorer-release-inputs",
+  "directory": "release",
+  "trusted_inputs": "trusted",
+  "expect_context_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "context_kind": "native-v4",
+  "gh": "/opt/armorer/gh",
+  "trusted_root": "trusted/trusted_root.json",
+  "cyclonedx": "/opt/armorer/cyclonedx"
+}

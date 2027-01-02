@@ -58,14 +58,20 @@ To run one (nightly toolchain and `cargo install cargo-fuzz` required):
 cargo +nightly fuzz run <name> -- -max_total_time=60
 ```
 
-CI only compile-checks them with `cargo check --locked --manifest-path
+CI only compile-checks them with `cargo check --manifest-path
 fuzz/Cargo.toml`. Add a target for each new hand-written parser of untrusted
 bytes. **This is the way.**
 
 ## Keep the contracts exact
 
+For a Rust API change, update the [public API inventory](docs/public-api-inventory.md)
+and describe affected callers, feature exports and the proposed version signal
+in the pull request. [ADR 0016](docs/adr/0016-library-is-a-supported-public-api.md)
+defines the approved pre-tag reduction and compatibility rule. Check changes
+against the inventory during review; new CI tooling requires separate approval.
+
 Regenerate schemas after changing serialized contracts. Build the checkout's
-binary in a fixed target directory and stage all 26 outputs before replacing
+binary in a fixed target directory and stage all 30 outputs before replacing
 committed files. Missing binaries or failed generation preserve the old schemas;
 an installed `armorer` on PATH is never used. Stage the whole set. Keep the old
 schemas if generation fails. **This is the way.**
@@ -88,6 +94,8 @@ schemas if generation fails. **This is the way.**
     cargo-graph-v2:cargo-graph-v2 \
     native-catalog-v2:native-catalog-v2 runtime-distribution-v1:runtime-distribution-v1 \
     verification-context-v3:verification-context-v3 \
+    native-catalog-v3:native-catalog-v3 runtime-distribution-v2:runtime-distribution-v2 \
+    verification-context-v4:verification-context-v4 release-inputs-manifest-v2:release-inputs-manifest-v2 \
     publication-policy:publication-policy-v1 publication-plan:publication-plan-v1 \
     publication-approval:publication-approval-v1 \
     release-inputs-manifest:release-inputs-manifest-v1; do
@@ -101,7 +109,7 @@ schemas if generation fails. **This is the way.**
 )
 ```
 
-This procedure covers all 26 current schemas. After regeneration, run
+This procedure covers all 30 current schemas. After regeneration, run
 `cargo test --locked` to check committed-schema equality. Run
 `scripts/validate-contract-examples.py` with the development dependencies from
 `requirements-schema.txt` to independently validate examples; CI installs those

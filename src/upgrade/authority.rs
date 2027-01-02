@@ -47,14 +47,15 @@ fn require_bootstrap_runtime(runtime_version: &str) -> Result<()> {
 /// superseded entry with no adopter is removed, never reinterpreted.
 pub fn select(id: &str) -> Result<Authority> {
     let revision = match id {
-        #[cfg(feature = "test-predecessor")]
+        #[cfg(any(test, feature = "test-predecessor"))]
         "bootstrap-v1" => 1,
         "bootstrap-v2" => 2,
         "bootstrap-v3" => 3,
         "bootstrap-v4" => 4,
+        "bootstrap-v5" => 5,
         // Test-only wider file set (ADR 0013); production builds cannot select it.
-        #[cfg(feature = "test-predecessor")]
-        "bootstrap-test-wide" => 5,
+        #[cfg(any(test, feature = "test-predecessor"))]
+        "bootstrap-test-wide" => 6,
         _ => {
             return Err(Error::Transaction(
                 "unknown upgrade catalog; no moving pin or fallback is supported",
@@ -145,7 +146,7 @@ mod tests {
         assert_eq!(v4.workflow_repository, v3.workflow_repository);
         assert_eq!(v4.runtime_version, v3.runtime_version);
         let wide = select("bootstrap-test-wide").unwrap();
-        assert_eq!(wide.revision, 5);
+        assert_eq!(wide.revision, 6);
         assert_eq!(wide.workflow_commit, catalog::WORKFLOW_COMMIT_TEST_WIDE);
         for id in [
             "main",

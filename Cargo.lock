@@ -62,9 +62,24 @@ dependencies = [
 name = "armorer"
 version = "0.1.0"
 dependencies = [
- "armorer",
+ "armorer-internal",
  "base64",
  "clap",
+ "proptest",
+ "schemars",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "armorer-internal"
+version = "0.1.0"
+dependencies = [
+ "base64",
  "core-foundation",
  "flate2",
  "proptest",

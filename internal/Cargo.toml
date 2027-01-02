@@ -1,0 +1,42 @@
+[package]
+name = "armorer-internal"
+version.workspace = true
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+
+[lib]
+path = "../src/lib.rs"
+
+[features]
+# Never selectable on the supported armorer package.
+test-predecessor = []
+fuzzing = []
+
+[dependencies]
+base64.workspace = true
+flate2.workspace = true
+rustix.workspace = true
+schemars.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+core-foundation = "=0.10.1"
+security-framework = { version = "=3.7.0", default-features = false, features = ["macos-12"] }
+security-framework-sys = { version = "=2.17.0", default-features = false, features = ["macos-12"] }
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = "warn"

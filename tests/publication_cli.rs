@@ -50,6 +50,7 @@ fn unapproved_context_precedes_tools_credentials_and_state_for_all_actions() {
         }
         if matches!(action, "stage" | "publish") {
             command
+                .args(["--observer-home", "observer", "--deployment-id", "7"])
                 .arg("--approval")
                 .arg(&tool)
                 .args(["--expect-approval-sha256", &zero]);

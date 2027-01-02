@@ -1,5 +1,5 @@
 //! Property tests for public parsers and path checks that handle untrusted input.
-use armorer::{ci_policy::utc_day, safe_path};
+use armorer_internal::{ci_policy::utc_day, safe_path};
 use proptest::prelude::*;
 use std::path::{Component, Path};
 

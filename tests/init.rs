@@ -1,4 +1,5 @@
 use armorer::{config::Config, init};
+use armorer_internal as armorer;
 use serde_json::Value;
 use std::{
     collections::BTreeMap,

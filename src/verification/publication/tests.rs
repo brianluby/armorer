@@ -11,6 +11,8 @@ struct Fake {
     publishes: usize,
     checks: usize,
     fail_check_at: Option<usize>,
+    /// Elapsed seconds after a particular preflight, without a sleep or shared clock.
+    write_delay: Option<(usize, u64)>,
     actor: Option<Option<u64>>,
     triggering_actor: Option<Option<u64>>,
     triggering_actor_change_at: Option<usize>,
@@ -24,6 +26,17 @@ struct Fake {
     bad_attestation: bool,
     /// Override one gate: (name, replacement state) with None removing the gate entirely.
     gate_override: Option<(&'static str, Option<GateState>)>,
+}
+impl Fake {
+    /// Simulate elapsed provider reads and input preparation before the first remote side effect.
+    fn authorize_write(&self, guard: &WriteGuard<'_>) -> Result<()> {
+        match self.write_delay {
+            Some((check, elapsed)) if check == self.checks => {
+                guard.validate_at(guard.report.observed_at + elapsed)
+            }
+            _ => guard.validate(),
+        }
+    }
 }
 impl Backend for Fake {
     /// Supply test-only prerequisite observations; no production caller can install this backend.
@@ -77,7 +90,13 @@ impl Backend for Fake {
             .ok_or(Error::Json)
     }
     /// Simulate server acceptance followed by an ambiguous client failure to test non-retry ownership.
-    fn create(&mut self, release: &FrozenRelease, body: &str) -> Result<RemoteRelease> {
+    fn create(
+        &mut self,
+        release: &FrozenRelease,
+        body: &str,
+        guard: &WriteGuard<'_>,
+    ) -> Result<RemoteRelease> {
+        self.authorize_write(guard)?;
         self.creates += 1;
         // The real provider rejects a duplicate tag (422); never replace an existing release.
         require(self.remote.is_none(), "test-duplicate-tag")?;
@@ -100,9 +119,16 @@ impl Backend for Fake {
         }
     }
     /// Retain exact uploaded bytes and IDs while counting every test mutation.
-    fn upload(&mut self, id: u64, name: &str, path: &Path) -> Result<RemoteAsset> {
-        self.uploads += 1;
+    fn upload(
+        &mut self,
+        id: u64,
+        name: &str,
+        path: &Path,
+        guard: &WriteGuard<'_>,
+    ) -> Result<RemoteAsset> {
         let bytes = fs::read(path)?;
+        self.authorize_write(guard)?;
+        self.uploads += 1;
         let asset = RemoteAsset {
             id: 100 + self.uploads as u64,
             name: name.into(),
@@ -138,7 +164,8 @@ impl Backend for Fake {
         Ok(bytes)
     }
     /// Simulate one publication and optionally lose its response after immutable server acceptance.
-    fn publish(&mut self, id: u64) -> Result<()> {
+    fn publish(&mut self, id: u64, guard: &WriteGuard<'_>) -> Result<()> {
+        self.authorize_write(guard)?;
         self.publishes += 1;
         if self.failed_publish {
             return Err(Error::Invalid("test-publish-denied".into()));
@@ -329,16 +356,41 @@ fn approval_scope_identity_and_expiry_block_every_write() {
     }
 }
 #[test]
+/// Losing approval during create or either upload never authorizes that write, including a create retry.
+fn stage_approval_expiring_after_preflight_stops_each_write() {
+    for (check, expected) in [(2, (0, 0)), (3, (1, 0)), (4, (1, 1))] {
+        let (mut c, stage, _dir) = fixture();
+        c.backend.write_delay = Some((check, 1800));
+        assert!(
+            matches!(c.stage(&stage), Err(Error::Invalid(reason)) if reason == "invalid-or-expired-publication-approval")
+        );
+        assert_eq!((c.backend.creates, c.backend.uploads), expected);
+        if check == 2 {
+            c.backend.write_delay = Some((c.backend.checks + 2, 1800));
+            assert!(
+                matches!(c.stage(&stage), Err(Error::Invalid(reason)) if reason == "invalid-or-expired-publication-approval")
+            );
+            assert_eq!(c.backend.creates, 0);
+        }
+    }
+}
+#[test]
 /// An existing foreign draft or published release is never adopted, replaced or deleted.
 fn foreign_existing_draft_and_published_release_block_creation() {
     for draft in [true, false] {
         for author in [2, 99] {
             let (mut c, approval, _dir) = fixture();
-            let mut foreign = c.backend.create(&c.release, "foreign").unwrap();
-            foreign.draft = draft;
-            foreign.author = author;
-            c.backend.remote = Some(foreign);
-            c.backend.creates = 0;
+            c.backend.remote = Some(RemoteRelease {
+                id: 42,
+                tag: c.release.plan.tag.clone(),
+                target: c.release.plan.inputs.source.commit.clone(),
+                author,
+                body: "foreign".into(),
+                draft,
+                immutable: false,
+                prerelease: false,
+                assets: vec![],
+            });
             assert!(c.stage(&approval).is_err());
             assert_eq!(
                 (c.backend.creates, c.backend.uploads, c.backend.publishes),
@@ -496,6 +548,26 @@ fn final_mutable_preflight_failure_does_not_publish() {
     c.backend.fail_check_at = Some(c.backend.checks + 2);
     assert!(c.publish(&approval).is_err());
     assert_eq!(c.backend.publishes, 0);
+}
+#[test]
+/// The final release read and journal sync cannot carry expired authority into publication.
+fn publish_rechecks_freshness_at_dispatch() {
+    for (elapsed, expected) in [
+        (31, "publication-prerequisites-unproven"),
+        (600, "invalid-or-expired-publication-approval"),
+        (3600, "invalid-publication-policy"),
+    ] {
+        let (mut c, stage, _dir) = fixture();
+        let served = c.stage(&stage).unwrap();
+        let approval = publish_approval(&c, &served);
+        c.backend.write_delay = Some((c.backend.checks + 2, elapsed));
+        assert!(matches!(c.publish(&approval), Err(Error::Invalid(reason)) if reason == expected));
+        assert_eq!(c.backend.publishes, 0);
+        assert!(c.backend.remote.as_ref().unwrap().draft);
+        c.backend.write_delay = None;
+        assert_eq!(c.publish(&publish_approval(&c, &served)).unwrap(), served);
+        assert_eq!(c.backend.publishes, 1);
+    }
 }
 #[test]
 /// Self-review and approvals for another release ID or served receipt cannot publish.
@@ -671,7 +743,7 @@ fn bound_deployment(id: u64) -> serde_json::Value {
         "id": id,
         "sha": "a".repeat(40),
         "environment": "release-publish",
-        "creator": {"login": "github-actions[bot]"},
+        "creator": {"login": "github-actions[bot]", "type": "Bot"},
         "payload": {
             "armorer_run_id": 10,
             "armorer_run_attempt": 1,
@@ -680,14 +752,14 @@ fn bound_deployment(id: u64) -> serde_json::Value {
     })
 }
 
-/// A non-terminal deployment status keeps the environment held.
+/// Only an in-progress status from the controller bot proves an active deployment.
 fn active_status(id: u64) -> serde_json::Value {
-    json!({"id": id, "state": "in_progress"})
+    json!({"id": id, "state": "in_progress", "creator": {"login": "github-actions[bot]", "type": "Bot"}})
 }
 
 /// An approved entry for the policy environment by allowed approver 3, independent of actor 1.
 fn independent_approval() -> serde_json::Value {
-    json!({"state": "approved", "environments": [{"id": 9}], "user": {"id": 3}})
+    json!({"state": "approved", "environments": [{"id": 9, "name": "release-publish"}], "user": {"id": 3}})
 }
 
 /// Decide both gates against the frozen run/attempt identity; never supplies expectations from provider data.
@@ -699,6 +771,7 @@ fn decide(
     let commit = "a".repeat(40);
     let approvers: BTreeSet<u64> = [1, 3].into();
     let expected = github::DeploymentExpectation {
+        deployment_id: None,
         run_id: 10,
         run_attempt: 1,
         source_commit: &commit,
@@ -835,8 +908,7 @@ fn duplicate_attempt_bindings_are_ambiguous() {
 fn self_approval_blocks_enforcement_only() {
     let mut statuses = BTreeMap::new();
     statuses.insert(100, active_status(500));
-    let self_approval =
-        json!({"state": "approved", "environments": [{"id": 9}], "user": {"id": 1}});
+    let self_approval = json!({"state": "approved", "environments": [{"id": 9, "name": "release-publish"}], "user": {"id": 1}});
     assert_eq!(
         decide(vec![bound_deployment(100)], statuses, vec![self_approval]),
         (GateState::Unknown, GateState::Enforced)
@@ -845,6 +917,7 @@ fn self_approval_blocks_enforcement_only() {
     let commit = "a".repeat(40);
     let approvers: BTreeSet<u64> = [1, 3].into();
     let expected = github::DeploymentExpectation {
+        deployment_id: None,
         run_id: 10,
         run_attempt: 1,
         source_commit: &commit,
@@ -854,8 +927,7 @@ fn self_approval_blocks_enforcement_only() {
         actor: Some(1),
         triggering_actor: Some(3),
     };
-    let initiator_approval =
-        json!({"state": "approved", "environments": [{"id": 9}], "user": {"id": 3}});
+    let initiator_approval = independent_approval();
     let mut statuses = BTreeMap::new();
     statuses.insert(100, active_status(500));
     assert_eq!(
@@ -875,10 +947,10 @@ fn approval_environment_state_and_reviewer_are_exact() {
     let mut statuses = BTreeMap::new();
     statuses.insert(100, active_status(500));
     for approval in [
-        json!({"state": "approved", "environments": [{"id": 8}], "user": {"id": 3}}),
-        json!({"state": "approved", "environments": [{"id": 9}], "user": {"id": 7}}),
-        json!({"state": "rejected", "environments": [{"id": 9}], "user": {"id": 3}}),
-        json!({"state": "pending", "environments": [{"id": 9}], "user": {"id": 3}}),
+        json!({"state": "approved", "environments": [{"id": 8, "name": "release-publish"}], "user": {"id": 3}}),
+        json!({"state": "approved", "environments": [{"id": 9, "name": "release-publish"}], "user": {"id": 7}}),
+        json!({"state": "rejected", "environments": [{"id": 9, "name": "release-publish"}], "user": {"id": 3}}),
+        json!({"state": "pending", "environments": [{"id": 9, "name": "release-publish"}], "user": {"id": 3}}),
     ] {
         assert_eq!(
             decide(

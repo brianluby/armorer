@@ -4,7 +4,7 @@ use crate::{
     Result,
     trust::{
         ByteIdentity,
-        native::{MAX_NATIVE_MEMBER, NativeTarget, RuntimeDistributionV1},
+        native::{MAX_NATIVE_MEMBER, NativeTarget, RuntimeArchive},
         require,
     },
 };
@@ -18,11 +18,10 @@ use tempfile::TempDir;
 
 const BLOCK: u64 = 512;
 const RECORD: u64 = 10240;
-const MAX_DISTRIBUTION: u64 = 3 * MAX_NATIVE_MEMBER + 2 * RECORD;
 
 /// A private snapshot borrows the approved authority and cannot be manufactured from JSON.
 /// ```compile_fail
-/// let runtime: armorer::verification::runtime::ApprovedRuntimeFiles = serde_json::from_str("{}").unwrap();
+/// let runtime: armorer_internal::verification::runtime::ApprovedRuntimeFiles = serde_json::from_str("{}").unwrap();
 /// ```
 pub struct ApprovedRuntimeFiles<'context> {
     context: &'context TrustedReleaseContext,
@@ -39,23 +38,21 @@ impl<'context> ApprovedRuntimeFiles<'context> {
         let spec = context.runtime_distribution()?;
         let native = NativeTarget::current()?;
         require(
-            spec.distribution.size <= MAX_DISTRIBUTION,
+            spec.distribution.size <= spec.size_limit(),
             "runtime-distribution-size-limit",
         )?;
         let started = Instant::now();
         let directory = crate::filesystem::private_tempdir("armorer-runtime-", None)?;
         let snapshot = directory.path().join("runtime.tar");
-        // The 20-minute budget is best-effort: snapshot/rehash below are not deadline-aware,
-        // so a hung filesystem can exceed it; the deadline bounds decode work only.
+        // The budget is best-effort: deadline checks cannot interrupt a hung filesystem.
         let distribution_identity = io::snapshot(archive, &snapshot, spec.distribution.size)?;
         require(
-            distribution_identity == spec.distribution,
+            distribution_identity == *spec.distribution,
             "runtime-distribution-byte-mismatch",
         )?;
         io::readonly(&snapshot, false)?;
         let executable = directory.path().join(native.runtime_member());
-        decode(&snapshot, spec, native, &executable, started)?;
-        context.validate_at(sigstore::wall_time()?)?;
+        decode(&snapshot, &spec, native, &executable, started)?;
         let executable_identity = spec
             .members
             .get(&native)
@@ -66,6 +63,8 @@ impl<'context> ApprovedRuntimeFiles<'context> {
             io::identity(&executable, MAX_NATIVE_MEMBER)? == executable_identity,
             "runtime-executable-byte-mismatch",
         )?;
+        deadline(started)?;
+        context.validate_at(sigstore::wall_time()?)?;
         io::readonly(&executable, true)?;
         Ok(Self {
             context,
@@ -138,21 +137,21 @@ fn deadline(started: Instant) -> Result<()> {
     )
 }
 
-/// Hash all three fixed members and retain only the current host member in a private directory.
+/// Hash every fixed member in edition order and retain only the current host member privately.
 fn decode(
     archive: &Path,
-    spec: &RuntimeDistributionV1,
+    spec: &RuntimeArchive<'_>,
     native: NativeTarget,
     output: &Path,
     started: Instant,
 ) -> Result<()> {
-    let mut reader = io::regular(archive, MAX_DISTRIBUTION)?;
+    require(
+        spec.targets.contains(&native),
+        "unsupported-runtime-platform",
+    )?;
+    let mut reader = io::regular(archive, spec.size_limit())?;
     let mut written = 0_u64;
-    for target in [
-        NativeTarget::LinuxX86,
-        NativeTarget::LinuxArm,
-        NativeTarget::MacArm,
-    ] {
+    for &target in spec.targets {
         deadline(started)?;
         let member = spec
             .members
@@ -226,4 +225,94 @@ fn decode(
         "runtime-ustar-trailing-data",
     )?;
     deadline(started)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::trust::native::{LINUX_TARGETS, RuntimeMember};
+    use std::{collections::BTreeMap, fs};
+
+    /// Exercise both host choices even on Mac, without making a file executable or invoking it.
+    #[test]
+    fn linux_archive_checks_the_whole_record_before_native_use() {
+        let original = include_bytes!("../../tests/fixtures/runtime/synthetic-runtime.tar");
+        let mut linux = *original;
+        linux[2048..].fill(0);
+        for (index, native) in LINUX_TARGETS.into_iter().enumerate() {
+            let other = (1 - index) * 1024 + 512;
+            let offset = index * 1024 + 512;
+            let members = LINUX_TARGETS
+                .into_iter()
+                .enumerate()
+                .map(|(i, target)| {
+                    let start = i * 1024 + 512;
+                    (
+                        target,
+                        RuntimeMember {
+                            name: target.runtime_member(),
+                            bytes: ByteIdentity::from_bytes(&linux[start..start + 128]),
+                        },
+                    )
+                })
+                .collect::<BTreeMap<_, _>>();
+            for case in [
+                "valid",
+                "missing",
+                "extra",
+                "duplicate",
+                "reordered",
+                "foreign",
+                "changed",
+                "link",
+                "padding",
+                "tail",
+                "trailing",
+                "timeout",
+            ] {
+                let directory = tempfile::tempdir().unwrap();
+                let archive = directory.path().join("runtime.tar");
+                let output = directory.path().join(native.runtime_member());
+                let mut bytes = linux.to_vec();
+                let mut approved = members.clone();
+                let mut started = Instant::now();
+                match case {
+                    "valid" => (),
+                    "missing" => bytes[1024..2048].fill(0),
+                    "extra" => bytes.copy_from_slice(original),
+                    "duplicate" => bytes.copy_within(..1024, 1024),
+                    "reordered" => bytes[..2048].rotate_left(1024),
+                    "foreign" => {
+                        bytes[other + 18] = bytes[offset + 18];
+                        approved.get_mut(&LINUX_TARGETS[1 - index]).unwrap().bytes =
+                            ByteIdentity::from_bytes(&bytes[other..other + 128]);
+                    }
+                    "changed" => bytes[other + 100] ^= 1,
+                    "link" => bytes[156] = b'2',
+                    "padding" => bytes[640] = 1,
+                    "tail" => bytes[2048] = 1,
+                    "trailing" => bytes.push(0),
+                    "timeout" => started -= Duration::from_secs(1201),
+                    _ => unreachable!(),
+                }
+                fs::write(&archive, &bytes).unwrap();
+                let spec = RuntimeArchive {
+                    targets: &LINUX_TARGETS,
+                    distribution: &ByteIdentity::from_bytes(&bytes),
+                    members: &approved,
+                };
+                let result = decode(&archive, &spec, native, &output, started);
+                if case == "valid" {
+                    result.unwrap();
+                    assert_eq!(fs::read(&output).unwrap(), &bytes[offset..offset + 128]);
+                } else {
+                    assert!(result.is_err(), "accepted {case} on {native:?}");
+                }
+                if let Ok(metadata) = fs::metadata(&output) {
+                    use std::os::unix::fs::PermissionsExt;
+                    assert_eq!(metadata.permissions().mode() & 0o111, 0);
+                }
+            }
+        }
+    }
 }

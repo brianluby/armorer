@@ -3,8 +3,7 @@
 Keep the runtime, contracts and workflow pins together. Reject a mismatch before
 changing the repository. **This is the way.**
 
-This is the compatibility boundary of main source
-`5e8e2b7fd84a4b6a39650278ae14dbc7cae0afce`, not a promise of long-term support.
+This is the compatibility boundary at `8d6a4f18`, not a promise of long-term support.
 Contracts remain experimental before the v0.1 release. Cargo's package metadata
 currently names Armorer `0.1.0`; that version string establishes no published
 release, platform qualification or SLSA achievement.
@@ -18,7 +17,7 @@ release, platform qualification or SLSA achievement.
 | Saved bootstrap plan | Version 2 and exact runtime; canonical typed digest and all current preimages must match. Upgrade packets keep their own version-1 contracts |
 | Ownership state | Current schema, the same patch-line runtime rule as the lock, and approved plan bindings; incompatible or malformed state blocks mutation |
 | Journal | Current schema, exact runtime and approved plan bindings; incompatible or malformed state blocks mutation |
-| Trust documents | Version 1 structural and semantic validation; unknown fields/versions fail; independent expected context required |
+| Release verification | Context/catalog/distribution/manifest v3/2/1/1 or Linux v4/3/2/2; Cargo graph v2; inventory, evidence and policy v1. Mixed editions fail; independent expectations required |
 
 Editing a TOML comment changes the config digest. The lock must bind the reviewed
 new bytes. A saved plan must be regenerated and reviewed after relevant input,
@@ -26,11 +25,15 @@ ownership or intent changes. Reformatting plan JSON does not alter its typed
 digest, but changes to fields do. Duplicate JSON keys are rejected. Editing the
 stored digest is not a migration or approval.
 
-All 25 CLI schema names are in [the command reference](cli-reference.md).
+All 30 CLI schema names are in [the command reference](cli-reference.md).
 Schemas establish structure. Semantic validation, upstream authentication and
 hosted execution have separate gates.
 
 ## Targets and hosts
+
+The planned **0.1.0 binaries are Linux x86_64 and ARM64 only**. The table covers
+adopter targets and verifier hosts, not release artifacts. The macOS row does
+not imply a macOS binary ships in 0.1.0.
 
 | Target selection | Current config support | Native evidence-slot verifier host |
 | --- | --- | --- |
@@ -62,8 +65,9 @@ Select the target. Prove the build on its own host. **This is the way.**
 
 ## Keep both version streams visible
 
-Armorer and `armorer-workflows` are versioned independently. The embedded
-[bootstrap catalog](bootstrap-catalog.md) binds one reviewed workflow commit and
+Armorer and `armorer-workflows` are versioned independently. New repositories
+use `bootstrap-v2` by default. `bootstrap-v3`, `bootstrap-v4` and `bootstrap-v5` are explicit
+upgrades. Each [bootstrap catalog](bootstrap-catalog.md) binds one reviewed workflow commit and
 target-qualified tool distributions. Its renderer supplies locks and fixed
 unprivileged caller text; the separately approved [bootstrap](bootstrap-v2.md)
 transaction provisions those files under its own approval contract.
@@ -80,8 +84,8 @@ its own catalog, version or historical exception. The
 
 Main provides [bootstrap](bootstrap-v2.md) and [reviewed upgrade/import/rollback](upgrades.md)
 commands. Their independently approved packets do not reinterpret a v1 toolchain
-plan as permission for multi-file mutation. Native contexts v1, v2 and v3 have
-explicit frozen meanings; verification never retries a weaker context after failure.
+plan as permission for multi-file mutation. Native v3 and v4 are explicitly
+selected; verification never retries a weaker context after failure.
 
 Before adopting a future version, review its compatibility/catalog changes,
 owned generated bases, exact previews and recovery path. Preserve the original
@@ -96,9 +100,10 @@ for another minor or major line, is rejected. Plans and journals remain bound to
 the exact version that produced them. See the
 [runtime version boundary](upgrades.md#runtime-version-boundary).
 
-No supported-version/deprecation window is promised yet. A future released
-support policy needs maintainer acceptance and actual platform evidence.
-The [support-policy proposal](support-policy-draft.md) supplies a concrete
-maintenance-window choice, separate version streams, interface/deprecation rules
-and the platform evidence required before promotion. It remains a draft.
+After release, the [support policy](support-policy-draft.md) maintains the
+latest stable patch of the current released minor only, independently for each
+repository. A prerelease does not retire a maintained line. Platform support
+still requires qualification. [ADR 0020](adr/0020-linux-runtime-alternative.md)
+selects a separately versioned Linux runtime; support for the reader is not
+approval of a distribution.
 Keep the experimental boundary explicit. **This is the way.**

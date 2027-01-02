@@ -15,7 +15,7 @@ use std::{
 
 pub const WORKFLOW_REPOSITORY: &str = "brianluby/armorer-workflows";
 /// Test-only predecessor pin (ADR 0012 rule 3); production builds cannot select it.
-#[cfg(feature = "test-predecessor")]
+#[cfg(any(test, feature = "test-predecessor"))]
 pub const WORKFLOW_COMMIT: &str = "772ca83e386c883c88cc3b936d69f8cb3216c91e";
 /// Accepted workflows head pinned by the separately reviewed bootstrap-v2 successor.
 /// Settled at workflows main `e5e9c0d31baff87e357046d81068b646a39a9f23`: `pins/tools.json`
@@ -31,6 +31,8 @@ pub const WORKFLOW_COMMIT_V2: &str = "e5e9c0d31baff87e357046d81068b646a39a9f23";
 pub const WORKFLOW_COMMIT_V3: &str = "14ef592c80382268778389ae49b8f5b332e5c36a";
 /// Merged builder PR #29: direct CI includes C1 and the builder calls CI at PR #28.
 pub const WORKFLOW_COMMIT_V4: &str = "70487e32d0fd46c48c6ca2a85a755b1c4b1d3cfb";
+/// Explicit Linux candidate workflow family. Membership does not approve a release.
+pub const WORKFLOW_COMMIT_V5: &str = "147abef5adea80650a9fd598610d02dac7d5d77d";
 /// Runtime contract frozen by the reviewed bootstrap catalogs and recorded in every
 /// lock they render. Patch releases keep this value, so a catalog id renders the
 /// same lock bytes across a patch line; see `crate::runtime`.
@@ -173,7 +175,7 @@ fn authenticate_with(
 
 /// Load the test-only predecessor catalog (ADR 0012 rule 3). Not compiled into
 /// production builds; bootstrap-v2 remains the default for new repositories.
-#[cfg(feature = "test-predecessor")]
+#[cfg(any(test, feature = "test-predecessor"))]
 pub fn reviewed() -> Result<AuthenticatedCatalog> {
     reviewed_for("bootstrap-v1")
 }
@@ -193,26 +195,28 @@ pub fn reviewed_v4() -> Result<AuthenticatedCatalog> {
     reviewed_for("bootstrap-v4")
 }
 
-/// Production builds retain v2 as the default and offer v3 and v4 for explicit upgrades.
+/// Production builds retain v2 as the default; all successors are explicit upgrades.
 const COMPILED: &[&str] = &[
-    #[cfg(feature = "test-predecessor")]
+    #[cfg(any(test, feature = "test-predecessor"))]
     "bootstrap-v1",
     "bootstrap-v2",
     "bootstrap-v3",
     "bootstrap-v4",
-    #[cfg(feature = "test-predecessor")]
+    "bootstrap-v5",
+    #[cfg(any(test, feature = "test-predecessor"))]
     "bootstrap-test-wide",
 ];
 
 /// Compiled registry entry: workflow pin and managed-file table. Unknown ids have none.
 fn registry(id: &str) -> Option<(&'static str, &'static [ManagedFile])> {
     match id {
-        #[cfg(feature = "test-predecessor")]
+        #[cfg(any(test, feature = "test-predecessor"))]
         "bootstrap-v1" => Some((WORKFLOW_COMMIT, BOOTSTRAP_FILES)),
         "bootstrap-v2" => Some((WORKFLOW_COMMIT_V2, BOOTSTRAP_FILES)),
         "bootstrap-v3" => Some((WORKFLOW_COMMIT_V3, BOOTSTRAP_FILES)),
         "bootstrap-v4" => Some((WORKFLOW_COMMIT_V4, BOOTSTRAP_FILES)),
-        #[cfg(feature = "test-predecessor")]
+        "bootstrap-v5" => Some((WORKFLOW_COMMIT_V5, BOOTSTRAP_FILES)),
+        #[cfg(any(test, feature = "test-predecessor"))]
         "bootstrap-test-wide" => Some((WORKFLOW_COMMIT_TEST_WIDE, TEST_WIDE_FILES)),
         _ => None,
     }
@@ -273,7 +277,7 @@ impl<'a> From<&'a Config> for Selection<'a> {
 impl AuthenticatedCatalog {
     /// The MAXIMAL set: sorted, unique repository-relative paths this catalog can
     /// ever render and may own, for any configuration. Derived from the same compiled
-    /// table as [`AuthenticatedCatalog::bootstrap_files`], so the declared set and the
+    /// table as `AuthenticatedCatalog::bootstrap_files`, so the declared set and the
     /// rendered set cannot diverge. Documents that carry no configuration are bounded
     /// by this set.
     pub fn managed_paths(&self) -> Vec<&'static str> {
@@ -667,16 +671,16 @@ const BOOTSTRAP_FILES: &[ManagedFile] = &[
 
 /// Clearly fake, test-only workflow pin that gives `bootstrap-test-wide` a distinct
 /// identity for `id_for_commit`. It names no real commit; production builds lack it.
-#[cfg(feature = "test-predecessor")]
+#[cfg(any(test, feature = "test-predecessor"))]
 pub const WORKFLOW_COMMIT_TEST_WIDE: &str = "7e577e577e577e577e577e577e577e577e577e57";
 
-#[cfg(feature = "test-predecessor")]
+#[cfg(any(test, feature = "test-predecessor"))]
 const MANAGED_NOTE_TEMPLATE: &str = include_str!("../catalogs/templates/armorer-managed.md.tmpl");
 
 /// Test-only `bootstrap-test-wide` (ADR 0013): `bootstrap-v2` plus one fixed file,
 /// proving that a catalog defines its own managed file set end to end. It carries the
 /// same optional entries as `bootstrap-v2`, so it stays exactly one file wider.
-#[cfg(feature = "test-predecessor")]
+#[cfg(any(test, feature = "test-predecessor"))]
 const TEST_WIDE_FILES: &[ManagedFile] = &[
     ManagedFile {
         path: ".armorer/ci-policy.toml",
@@ -837,6 +841,23 @@ mod tests {
             (reviewed_v2().unwrap(), V2_GOLDENS),
             (reviewed_v3().unwrap(), V3_GOLDENS),
             (reviewed_v4().unwrap(), V4_GOLDENS),
+            (
+                reviewed_for("bootstrap-v5").unwrap(),
+                &[
+                    (
+                        ".github/workflows/armorer-build.yml",
+                        "270066fdf0909583b0226239b1fb298db89720eb0f12b4032d66f34b76b7a862",
+                    ),
+                    (
+                        ".github/workflows/armorer-ci.yml",
+                        "c6bcda385cb15209d58dbb6ee57af38ca207c573d624565c346c6c5d217ed005",
+                    ),
+                    (
+                        "rust-toolchain.toml",
+                        "24ef3b9d3edbd850aa386cb0a98e10450b0030991a4537cb359f54d49dbbb33a",
+                    ),
+                ],
+            ),
         ] {
             let mut files = catalog.caller_workflows();
             let all = catalog

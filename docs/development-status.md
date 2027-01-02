@@ -1,5 +1,10 @@
 # What stands. What is still being forged.
 
+> **First-tag scope:** See the [draft 0.1.0 operator notes](release-0.1.0.md)
+> for Linux-only delivery, the explicit `bootstrap-v4` upgrade and open release
+> gates. The dated reconciliation below records earlier evidence, not current
+> approval. Apple parity is deferred; both pilots remain open.
+
 Reconciliation snapshot: 2026-11-12 UTC. The source baseline is Armorer
 `ab526d7a0d3b547cc39041b52262e60173223b49` (PR #27); the workflow baseline is `b94969c7030b8c1105882a1374ed4d7a3eab653a`.
 Both retain the human-approved integration merges below plus PRs #26/#27.
@@ -18,7 +23,7 @@ Their latest push validation passes. **This is the way.**
 | Armorer [#27](https://github.com/brianluby/armorer/pull/27) | `ab526d7a0d3b547cc39041b52262e60173223b49` | OCR remediation: private staging hardening and tightened verification contracts |
 
 Main exposes `check`, `init`, `catalog`, `bootstrap`, `upgrade`, `verify-release`,
-`verify-historical-bytes`, `publication` and `schema`. There are 26 schema exporters. Follow the
+`verify-linux-input`, `verify-historical-bytes`, `publication` and `schema`. There are 30 schema exporters. Follow the
 [command reference](cli-reference.md), [bootstrap](bootstrap-v2.md),
 [upgrades](upgrades.md), [complete verifier](verify-release-cli.md),
 [historical policy](historical-verification.md) and

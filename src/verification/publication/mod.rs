@@ -62,7 +62,7 @@ pub struct PublicationPolicy {
 
 /// Exact policy bytes become intent only through an independently supplied approved digest.
 /// ```compile_fail
-/// let p: armorer::verification::publication::TrustedPublicationPolicy = serde_json::from_str("{}").unwrap();
+/// let p: armorer_internal::verification::publication::TrustedPublicationPolicy = serde_json::from_str("{}").unwrap();
 /// ```
 pub struct TrustedPublicationPolicy {
     policy: PublicationPolicy,
@@ -289,6 +289,25 @@ impl ApprovedPublication {
         proof.validate(release, policy, now()?)?;
         Ok(proof)
     }
+    /// Bind the authenticated inputs and all expiry windows to one current instant.
+    fn validate_authority(
+        &self,
+        release: &FrozenRelease,
+        policy: &TrustedPublicationPolicy,
+        context: Option<&TrustedReleaseContext>,
+        current: u64,
+    ) -> Result<()> {
+        if let Some(context) = context {
+            context.validate_at(current)?;
+            require(
+                context.identity() == &release.plan.context
+                    && context.inputs() == &release.plan.inputs,
+                "publication-current-context-binding",
+            )?;
+        }
+        policy.validate(current)?;
+        self.validate(release, policy, current)
+    }
     /// Recheck exact intent and approval validity at each mutation boundary.
     fn validate(
         &self,
@@ -484,6 +503,28 @@ struct RemoteRelease {
     assets: Vec<RemoteAsset>,
 }
 
+/// The backend checks this after all slow input preparation, immediately before dispatch.
+struct WriteGuard<'a> {
+    release: &'a FrozenRelease,
+    policy: &'a TrustedPublicationPolicy,
+    context: Option<&'a TrustedReleaseContext>,
+    approval: &'a ApprovedPublication,
+    report: CapabilityReport,
+}
+impl WriteGuard<'_> {
+    /// Sample the wall clock only once the provider request is ready.
+    fn validate(&self) -> Result<()> {
+        self.validate_at(now()?)
+    }
+    /// Slow release reads and journal syncs can also age out the last capability report.
+    fn validate_at(&self, current: u64) -> Result<()> {
+        self.approval
+            .validate_authority(self.release, self.policy, self.context, current)?;
+        self.report
+            .require_ready(current, self.policy.policy.max_observation_age)
+    }
+}
+
 /// Only the compiled native backend can supply production observations; test doubles remain private.
 trait Backend {
     /// Obtain authenticated current prerequisites through the sealed native implementation.
@@ -497,13 +538,24 @@ trait Backend {
     /// Read only one previously journal-owned immutable provider ID.
     fn release(&mut self, id: u64) -> Result<RemoteRelease>;
     /// Create a fixed empty owned draft after authenticating the exact source tag.
-    fn create(&mut self, release: &FrozenRelease, body: &str) -> Result<RemoteRelease>;
+    fn create(
+        &mut self,
+        release: &FrozenRelease,
+        body: &str,
+        guard: &WriteGuard<'_>,
+    ) -> Result<RemoteRelease>;
     /// Upload a previously frozen exact asset without overwrite or deletion.
-    fn upload(&mut self, id: u64, name: &str, path: &Path) -> Result<RemoteAsset>;
+    fn upload(
+        &mut self,
+        id: u64,
+        name: &str,
+        path: &Path,
+        guard: &WriteGuard<'_>,
+    ) -> Result<RemoteAsset>;
     /// Return bounded inert served bytes for an exact authenticated asset ID.
     fn download(&mut self, id: u64, maximum: u64) -> Result<Vec<u8>>;
     /// Publish only the separately approved journal-owned provider ID once.
-    fn publish(&mut self, id: u64) -> Result<()>;
+    fn publish(&mut self, id: u64, guard: &WriteGuard<'_>) -> Result<()>;
     /// Authenticate the exact complete published subject set through the pinned native verifier.
     fn verify_attestation(
         &mut self,
@@ -521,17 +573,12 @@ struct Controller<B: Backend> {
 }
 impl<B: Backend> Controller<B> {
     /// Bind ownership and current native prerequisites before every write, including identical retries.
-    fn preflight(&mut self, approval: &ApprovedPublication, kind: ApprovalKind) -> Result<()> {
-        if let Some(context) = &self.context {
-            context.validate_at(now()?)?;
-            require(
-                context.identity() == &self.release.plan.context
-                    && context.inputs() == &self.release.plan.inputs,
-                "publication-current-context-binding",
-            )?;
-        }
-        self.policy.validate(now()?)?;
-        approval.validate(&self.release, &self.policy, now()?)?;
+    fn preflight(
+        &mut self,
+        approval: &ApprovedPublication,
+        kind: ApprovalKind,
+    ) -> Result<CapabilityReport> {
+        approval.validate_authority(&self.release, &self.policy, self.context.as_ref(), now()?)?;
         require(
             approval.approval.kind == kind,
             "publication-approval-action-mismatch",
@@ -548,7 +595,29 @@ impl<B: Backend> Controller<B> {
                 "publication-self-approval",
             )?;
         }
-        Ok(())
+        Ok(report)
+    }
+    /// Borrow the mutable backend separately from the immutable authority for this write.
+    fn writer<'a>(
+        &'a mut self,
+        approval: &'a ApprovedPublication,
+        report: CapabilityReport,
+    ) -> (&'a mut B, WriteGuard<'a>) {
+        let guard = WriteGuard {
+            release: &self.release,
+            policy: &self.policy,
+            context: self.context.as_ref(),
+            approval,
+            report,
+        };
+        (&mut self.backend, guard)
+    }
+    /// A lost-create retry must use the same mutation boundary as a new draft.
+    fn create_draft(&mut self, approval: &ApprovedPublication) -> Result<RemoteRelease> {
+        let report = self.preflight(approval, ApprovalKind::StageDraft)?;
+        let marker = self.marker();
+        let (backend, guard) = self.writer(approval, report);
+        backend.create(guard.release, &marker, &guard)
     }
     /// Derive the exact nonsecret ownership marker from independently authenticated plan/run/attempt.
     fn marker(&self) -> String {
@@ -616,10 +685,7 @@ impl<B: Backend> Controller<B> {
                 // Lost create response: adopt only our exact marker draft, or create when none exists.
                 let existing = self.backend.releases_for_tag(&self.release.plan.tag)?;
                 let remote = match existing.len() {
-                    0 => {
-                        self.preflight(approval, ApprovalKind::StageDraft)?;
-                        self.backend.create(&self.release, &self.marker())?
-                    }
+                    0 => self.create_draft(approval)?,
                     1 => existing.into_iter().next().ok_or(Error::Json)?,
                     _ => {
                         return Err(Error::Invalid(
@@ -651,8 +717,7 @@ impl<B: Backend> Controller<B> {
                 uploaded: BTreeMap::new(),
             };
             self.state.save(&journal)?;
-            self.preflight(approval, ApprovalKind::StageDraft)?;
-            let remote = self.backend.create(&self.release, &self.marker())?;
+            let remote = self.create_draft(approval)?;
             self.validate_remote(&remote, false, true)?;
             require(remote.assets.is_empty(), "new-draft-not-empty")?;
             journal.release_id = Some(remote.id);
@@ -695,10 +760,11 @@ impl<B: Backend> Controller<B> {
                 continue;
             }
             let path = self.release.asset_path(&name)?;
-            self.preflight(approval, ApprovalKind::StageDraft)?;
+            let report = self.preflight(approval, ApprovalKind::StageDraft)?;
             journal.phase = Phase::Uploading;
             self.state.save(&journal)?;
-            let uploaded = self.backend.upload(id, &name, &path)?;
+            let (backend, guard) = self.writer(approval, report);
+            let uploaded = backend.upload(id, &name, &path, &guard)?;
             require(
                 uploaded.name == name
                     && self.release.plan.assets.get(&name) == Some(&uploaded.bytes)
@@ -799,14 +865,15 @@ impl<B: Backend> Controller<B> {
             journal.served_bytes.as_ref() == Some(&served.receipt),
             "approved-draft-bytes-changed",
         )?;
-        self.preflight(approval, ApprovalKind::PublishDraft)?;
+        let report = self.preflight(approval, ApprovalKind::PublishDraft)?;
         let current = self.backend.release(id)?;
         self.validate_remote(&current, true, true)?;
         self.validate_recorded_assets(&current, &journal)?;
         journal.phase = Phase::Publishing;
         journal.approval = Some(approval.identity.clone());
         self.state.save(&journal)?;
-        self.backend.publish(id)?;
+        let (backend, guard) = self.writer(approval, report);
+        backend.publish(id, &guard)?;
         self.finish_published(journal)
     }
     /// Authenticate published immutable served bytes and the native cryptographically verified release attestation.

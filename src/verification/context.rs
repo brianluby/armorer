@@ -10,6 +10,8 @@ use crate::{
         ByteIdentity, InputIdentity, Review, WorkflowIdentity,
         capability::{AdapterId, CapabilityId, Enforcement},
         evidence::{EvidenceRequirements, InputKind, Outcome, Selection, StepKind},
+        inventory::{AssetRole, ReleaseInventory},
+        native::{LINUX_TARGETS, NativeAdapter, NativeCatalogV2, NativeCatalogV3, RuntimeArchive},
         policy::{EvidenceScope, Predicate, VerificationPolicy},
         require,
     },
@@ -87,9 +89,55 @@ pub struct ReleaseExpectationsV3 {
     pub root_features: BTreeMap<String, Vec<String>>,
 }
 
+/// Explicit Linux-only context, with independent resolved features for both baseline selections.
+#[derive(Debug, Clone, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseExpectationsV4 {
+    #[schemars(range(min = 4, max = 4))]
+    #[schemars(transform = crate::schema_bounds::unsigned)]
+    pub schema_version: u32,
+    pub runtime_source: crate::trust::Source,
+    #[schemars(extend("allOf" = serde_json::json!([{"properties": {"selections": {"minItems": 2, "maxItems": 2}}}])))]
+    pub release: ReleaseExpectations,
+    #[schemars(extend("minProperties" = 2, "maxProperties" = 2, "propertyNames" = serde_json::json!({"pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,99}--(x86_64|aarch64)-unknown-linux-gnu--baseline$(?![\\s\\S])"}), "additionalProperties" = serde_json::json!({"type": "array", "items": {"type": "string"}, "uniqueItems": true})))]
+    pub root_features: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Clone, Copy)]
+enum Edition {
+    NativeV3,
+    NativeV4,
+}
+
+impl Edition {
+    /// Under the v4 policy only the two diagnostic pairs are optional in inventory v1.
+    /// Unique validated names and relationships plus the exact count require both pairs.
+    fn validate_inventory(
+        self,
+        inventory: &ReleaseInventory,
+        config: &Config,
+        policy: &VerificationPolicy,
+        inputs: &InputIdentity,
+        now: u64,
+    ) -> Result<()> {
+        inventory.validate_against(config, policy, inputs, now)?;
+        if matches!(self, Self::NativeV4) {
+            require(
+                inventory.assets.len() == 26,
+                "linux-release-asset-set-mismatch",
+            )?;
+        }
+        Ok(())
+    }
+}
+
 enum CatalogAuthority {
     NativeV2 {
-        catalog: Box<crate::trust::native::NativeCatalogV2>,
+        catalog: Box<NativeCatalogV2>,
+        runtime_source: crate::trust::Source,
+    },
+    NativeV3 {
+        catalog: Box<NativeCatalogV3>,
         runtime_source: crate::trust::Source,
     },
 }
@@ -101,25 +149,29 @@ impl CatalogAuthority {
                 catalog,
                 runtime_source,
             } => catalog.validate(lock, inputs, runtime_source, now),
+            Self::NativeV3 {
+                catalog,
+                runtime_source,
+            } => catalog.validate(lock, inputs, runtime_source, now),
+        }
+    }
+    /// Both editions retain all locked tools, not only the runtime's supported host set.
+    fn adapters(&self) -> &[NativeAdapter] {
+        match self {
+            Self::NativeV2 { catalog, .. } => &catalog.adapters,
+            Self::NativeV3 { catalog, .. } => &catalog.adapters,
         }
     }
     /// Require baseline adapters from the actual approved catalog version.
     fn has_adapter(&self, id: AdapterId) -> bool {
-        match self {
-            Self::NativeV2 { catalog, .. } => {
-                catalog.adapters.iter().any(|adapter| adapter.id == id)
-            }
-        }
+        self.adapters().iter().any(|adapter| adapter.id == id)
     }
-    /// Bind v1 distribution bytes or v2 selected executable members according to explicit authority.
+    /// Bind exact bytes or selected executable members according to explicit authority.
     fn matches_tool(&self, tool: &crate::trust::evidence::ToolEvidence, target: &str) -> bool {
-        match self {
-            Self::NativeV2 { catalog, .. } => catalog
-                .adapters
-                .iter()
-                .flat_map(|a| &a.pins)
-                .any(|pin| pin.matches(tool, target)),
-        }
+        self.adapters()
+            .iter()
+            .flat_map(|a| &a.pins)
+            .any(|pin| pin.matches(tool, target))
     }
     /// Require every applicable baseline input, rejecting adapters with no pins for the selection.
     fn baseline_present(&self, requirements: &EvidenceRequirements, mac: bool) -> bool {
@@ -129,32 +181,30 @@ impl CatalogAuthority {
                 AdapterId::RustNative | AdapterId::CargoCyclonedx | AdapterId::GithubSigstore
             ) || (mac && id == AdapterId::AppleNative)
         };
-        match self {
-            Self::NativeV2 { catalog, .. } => catalog
-                .adapters
-                .iter()
-                .filter(|a| baseline(a.id))
-                .all(|adapter| {
-                    let pins: Vec<_> = adapter
-                        .pins
-                        .iter()
-                        .filter(|pin| pin.applies_to(&requirements.selection.target))
-                        .collect();
-                    !pins.is_empty()
-                        && pins.iter().all(|pin| {
-                            requirements
-                                .tools
-                                .iter()
-                                .any(|tool| pin.matches(tool, &requirements.selection.target))
-                        })
-                }),
-        }
+        let target = &requirements.selection.target;
+        self.adapters()
+            .iter()
+            .filter(|a| baseline(a.id))
+            .all(|adapter| {
+                let mut pins = adapter
+                    .pins
+                    .iter()
+                    .filter(|pin| pin.applies_to(target))
+                    .peekable();
+                pins.peek().is_some()
+                    && pins.all(|pin| {
+                        requirements
+                            .tools
+                            .iter()
+                            .any(|tool| pin.matches(tool, target))
+                    })
+            })
     }
 }
 
 /// Private-constructor independently approved context, distinct from producer JSON and policy review syntax.
 /// ```compile_fail
-/// let context: armorer::verification::context::TrustedReleaseContext = serde_json::from_str("{}").unwrap();
+/// let context: armorer_internal::verification::context::TrustedReleaseContext = serde_json::from_str("{}").unwrap();
 /// ```
 pub struct TrustedReleaseContext {
     expectations: ReleaseExpectations,
@@ -168,8 +218,22 @@ pub struct TrustedReleaseContext {
 impl TrustedReleaseContext {
     /// Match the independently approved context SHA first, then exact config/locks/catalog/policy bytes.
     /// This reads trusted input files only; it never discovers, builds or executes a consuming repository.
-    /// Only the v3 resolved-feature context survives (ADR 0012); errors never fall back.
+    /// Requires the original three-host catalog; errors never fall back to another edition.
     pub fn open_native_v3(directory: &Path, independently_approved_sha256: &str) -> Result<Self> {
+        Self::open(directory, independently_approved_sha256, Edition::NativeV3)
+    }
+
+    /// Authenticate only armorer-verification-context-v4.json and its two-host Linux catalog.
+    /// Offline review does not provision a runtime or permit execution on a different host.
+    pub fn open_native_v4(directory: &Path, independently_approved_sha256: &str) -> Result<Self> {
+        Self::open(directory, independently_approved_sha256, Edition::NativeV4)
+    }
+
+    fn open(
+        directory: &Path,
+        independently_approved_sha256: &str,
+        edition: Edition,
+    ) -> Result<Self> {
         require(
             config::hex_digest(independently_approved_sha256, 64),
             "invalid-approved-release-context-digest",
@@ -178,21 +242,34 @@ impl TrustedReleaseContext {
             std::fs::symlink_metadata(directory)?.is_dir(),
             "release-context-directory-type",
         )?;
-        let bytes = io::read_bounded(&directory.join(FEATURE_CONTEXT_NAME), MAX_CONTEXT)?;
+        let filename = match edition {
+            Edition::NativeV3 => FEATURE_CONTEXT_NAME,
+            Edition::NativeV4 => "armorer-verification-context-v4.json",
+        };
+        let bytes = io::read_bounded(&directory.join(filename), MAX_CONTEXT)?;
+        let identity = ByteIdentity::from_bytes(&bytes);
         require(
-            crate::digest(&bytes) == independently_approved_sha256,
+            identity.sha256 == independently_approved_sha256,
             "unapproved-release-context",
         )?;
-        let outer: ReleaseExpectationsV3 = io::parse(&bytes)?;
-        require(
-            outer.schema_version == 3,
-            "unsupported-feature-release-context-version",
-        )?;
-        let (expectations, runtime_source, root_features) = (
-            outer.release,
-            Some(outer.runtime_source),
-            Some(outer.root_features),
-        );
+        let (expectations, runtime_source, root_features) = match edition {
+            Edition::NativeV3 => {
+                let outer: ReleaseExpectationsV3 = io::parse(&bytes)?;
+                require(
+                    outer.schema_version == 3,
+                    "unsupported-feature-release-context-version",
+                )?;
+                (outer.release, outer.runtime_source, outer.root_features)
+            }
+            Edition::NativeV4 => {
+                let outer: ReleaseExpectationsV4 = io::parse(&bytes)?;
+                require(
+                    outer.schema_version == 4,
+                    "unsupported-feature-release-context-version",
+                )?;
+                (outer.release, outer.runtime_source, outer.root_features)
+            }
+        };
         let now = sigstore::wall_time()?;
         require(
             expectations.schema_version == 1,
@@ -205,6 +282,17 @@ impl TrustedReleaseContext {
             crate::digest(&config_bytes) == expectations.inputs.config_sha256,
             "approved-config-byte-mismatch",
         )?;
+        if matches!(edition, Edition::NativeV4) {
+            require(
+                matches!(config.deliverables.as_slice(), [cli] if cli.profile == Profile::Cli
+                    && cli.feature_set == "baseline"
+                    && cli.targets.len() == LINUX_TARGETS.len()
+                    && LINUX_TARGETS.iter().all(|target| cli.targets.iter().any(|name| name == target.name())))
+                    && matches!(expectations.selections.as_slice(), [first, second]
+                        if first.selection.package_version == second.selection.package_version),
+                "release-context-selection-set-mismatch",
+            )?;
+        }
         let (lock, lock_bytes) = config::load_lock(directory, &expectations.inputs.config_sha256)?
             .ok_or_else(|| Error::Invalid("approved-release-lock-missing".into()))?;
         require(
@@ -224,9 +312,15 @@ impl TrustedReleaseContext {
         expectations.catalog.validate()?;
         let catalog_bytes = io::read_bounded(&directory.join("catalog.json"), 1_048_576)?;
         expectations.catalog.matches(&catalog_bytes)?;
-        let catalog = CatalogAuthority::NativeV2 {
-            catalog: io::parse(&catalog_bytes)?,
-            runtime_source: runtime_source.expect("v3 context always carries a runtime source"),
+        let catalog = match edition {
+            Edition::NativeV3 => CatalogAuthority::NativeV2 {
+                catalog: io::parse(&catalog_bytes)?,
+                runtime_source,
+            },
+            Edition::NativeV4 => CatalogAuthority::NativeV3 {
+                catalog: io::parse(&catalog_bytes)?,
+                runtime_source,
+            },
         };
         catalog.validate(&lock, &expectations.inputs, now)?;
         for id in [
@@ -243,26 +337,39 @@ impl TrustedReleaseContext {
         let policy: VerificationPolicy = io::parse(&policy_bytes)?;
         policy.validate(now)?;
         policy.accept_source(&expectations.inputs.source)?;
+        let validator_approved = match edition {
+            Edition::NativeV3 => {
+                expectations.native_sbom_validator == cyclonedx::qualified_native_validator()?
+            }
+            Edition::NativeV4 => {
+                require(
+                    policy.supplemental_assets.len() == 1
+                        && policy.supplemental_assets.get(&AssetRole::Diagnostic) == Some(&false),
+                    "release-context-supplemental-policy-mismatch",
+                )?;
+                cyclonedx::qualified_linux_validator(&expectations.native_sbom_validator)
+            }
+        };
         require(
             config.repository == expectations.inputs.source.repository
                 && policy.repository == config.repository
-                && expectations.native_sbom_validator == cyclonedx::qualified_native_validator()?,
+                && validator_approved,
             "release-context-authority-mismatch",
         )?;
         let context = Self {
             expectations,
-            identity: ByteIdentity::from_bytes(&bytes),
+            identity,
             config,
             lock,
             catalog,
             policy,
-            root_features,
+            root_features: Some(root_features),
         };
         context.validate_at(now)?;
         Ok(context)
     }
 
-    /// Return only the exact privately retained v3 expectation; a missing selection never falls back.
+    /// Return only the exact privately retained expectation; a missing selection never falls back.
     pub(crate) fn resolved_root_features(
         &self,
         selection: &Selection,
@@ -470,12 +577,26 @@ impl TrustedReleaseContext {
         Ok(())
     }
 
-    /// Borrow the approved runtime metadata from the surviving native catalog.
-    pub(crate) fn runtime_distribution(
-        &self,
-    ) -> Result<&crate::trust::native::RuntimeDistributionV1> {
+    /// Enforce the authenticated edition without selecting one from the offered assets.
+    pub(super) fn validate_inventory(&self, inventory: &ReleaseInventory, now: u64) -> Result<()> {
+        let edition = match &self.catalog {
+            CatalogAuthority::NativeV2 { .. } => Edition::NativeV3,
+            CatalogAuthority::NativeV3 { .. } => Edition::NativeV4,
+        };
+        edition.validate_inventory(inventory, &self.config, &self.policy, self.inputs(), now)
+    }
+
+    /// Only runtime provisioning, not offline context review, requires a matching execution host.
+    pub(crate) fn runtime_distribution(&self) -> Result<RuntimeArchive<'_>> {
         match &self.catalog {
-            CatalogAuthority::NativeV2 { catalog, .. } => Ok(&catalog.runtime),
+            CatalogAuthority::NativeV2 { catalog, .. } => Ok(catalog.runtime.archive()),
+            CatalogAuthority::NativeV3 { catalog, .. } => {
+                require(
+                    cfg!(all(target_os = "linux", target_env = "gnu")),
+                    "unsupported-runtime-platform",
+                )?;
+                Ok(catalog.runtime.archive())
+            }
         }
     }
 
@@ -545,5 +666,80 @@ impl TrustedReleaseContext {
     /// Return the independently approved compiled native complete-SBOM validator identity.
     pub fn sbom_validator(&self) -> &ByteIdentity {
         &self.expectations.native_sbom_validator
+    }
+    /// Assemble a synthetic context from independently built parts for sibling
+    /// semantic tests only; production trust comes solely from `open_native_v4`.
+    #[cfg(test)]
+    pub(crate) fn synthetic(
+        expectations: ReleaseExpectations,
+        config: Config,
+        lock: Lock,
+        catalog: NativeCatalogV3,
+        runtime_source: crate::trust::Source,
+        policy: VerificationPolicy,
+        root_features: BTreeMap<String, Vec<String>>,
+    ) -> Self {
+        Self {
+            identity: ByteIdentity::from_bytes(b"synthetic context identity"),
+            expectations,
+            config,
+            lock,
+            catalog: CatalogAuthority::NativeV3 {
+                catalog: Box::new(catalog),
+                runtime_source,
+            },
+            policy,
+            root_features: Some(root_features),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::trust::inventory::{Asset, expected_assets};
+
+    #[test]
+    fn only_v4_requires_both_diagnostic_pairs_in_the_authenticated_inventory() {
+        const NOW: u64 = 1_790_870_400;
+        let mut config: Config = toml::from_str(include_str!(
+            "../../examples/trust-v1/linux-cli/armorer.toml"
+        ))
+        .unwrap();
+        config.deliverables[0]
+            .targets
+            .push("aarch64-unknown-linux-gnu".into());
+        let policy: VerificationPolicy = io::parse(include_bytes!(
+            "../../examples/trust-v1/linux-cli/verification-policy.json"
+        ))
+        .unwrap();
+        let mut inventory: ReleaseInventory = io::parse(include_bytes!(
+            "../../examples/trust-v1/linux-cli/release-inventory.json"
+        ))
+        .unwrap();
+        inventory.assets = expected_assets(&config, &policy)
+            .unwrap()
+            .into_iter()
+            .map(|slot| Asset {
+                name: slot.name,
+                role: slot.role,
+                bytes: ByteIdentity::from_bytes(b"inert"),
+                subjects: slot.subjects,
+                predicate: slot.predicate,
+                predicate_asset: slot.predicate_asset,
+            })
+            .collect();
+        let inputs = inventory.inputs.clone();
+        let check = |edition: Edition, inventory: &ReleaseInventory| {
+            edition.validate_inventory(inventory, &config, &policy, &inputs, NOW)
+        };
+        check(Edition::NativeV4, &inventory).unwrap();
+        for target in ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"] {
+            inventory.assets.retain(|asset| {
+                !(asset.name.contains(target) && asset.name.contains(".diagnostic.json"))
+            });
+            check(Edition::NativeV3, &inventory).unwrap();
+            assert!(check(Edition::NativeV4, &inventory).is_err());
+        }
     }
 }
