@@ -54,6 +54,19 @@ enum Operation {
     /// Print the authenticated embedded bootstrap tool/workflow catalog (no downloads).
     Catalog,
 
+    /// Inspect public GitHub deployment settings without credentials or merge authority.
+    ObserveDeployment {
+        /// Exact GitHub.com owner/name; no checkout or consumer configuration is read.
+        #[arg(long)]
+        repo_name: String,
+        /// External v1 expectations; omit for inventory only (never a match).
+        #[arg(long, requires = "expect_profile_sha256")]
+        profile: Option<PathBuf>,
+        /// Independently approved digest of the exact profile bytes.
+        #[arg(long, requires = "profile")]
+        expect_profile_sha256: Option<String>,
+    },
+
     /// Explicit multi-file provisioning with a separately versioned approval contract.
     Bootstrap {
         #[command(subcommand)]
@@ -505,6 +518,15 @@ fn authenticate_release_files(
 /// Route explicit actions through independent intent and preserve existing read-only discovery behavior.
 fn run(cli: Cli) -> Result<(serde_json::Value, i32)> {
     match cli.command {
+        Operation::ObserveDeployment {
+            repo_name,
+            profile,
+            expect_profile_sha256,
+        } => armorer::verification::deployment::observe(
+            &repo_name,
+            profile.as_deref(),
+            expect_profile_sha256.as_deref(),
+        ),
         Operation::Publication { inputs, operation } => {
             use armorer::verification::publication::{
                 ApprovedPublication, NativeGithub, OwnedDraftController,

@@ -62,6 +62,7 @@ Follow [your first inspection](docs/onboarding.md) for a complete local exercise
 | Find commands, exit statuses and finding codes | [CLI reference](docs/cli-reference.md) |
 | Resolve a stopped inspection or transaction | [Troubleshooting](docs/troubleshooting.md) |
 | Check contract and platform support | [Compatibility](docs/compatibility.md), [platform prerequisites](docs/platform-prerequisites.md) |
+| Inspect public GitHub settings without granting authority | [Deployment observer](docs/platform-prerequisites.md#inspect-deployment-prerequisites-without-granting-authority), [merge feasibility](docs/scan-provider-feasibility.md) |
 | Apply a plan or recover a transaction | [Bootstrap and recovery](docs/bootstrap-v2.md) |
 | Inspect the bootstrap authority | [Catalog source and limits](docs/bootstrap-catalog.md) |
 | Verify an individual attestation through the library | [Offline verifier](docs/offline-verifier.md) |

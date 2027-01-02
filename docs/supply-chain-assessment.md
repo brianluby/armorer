@@ -272,6 +272,9 @@ versioned implementation exists.
 ## Exception and maintenance policy
 
 Existing CI remains strict and does not gain arbitrary scanner suppressions.
+[ADR 0017](adr/0017-secret-scan-evidence.md) distinguishes independently
+verified repository checksums from findings that still require investigation.
+Project policy cannot authorize a scanner exception.
 Future exceptions require a separate typed reviewed record: tool/rule/version,
 subject or path bound to source, owner, rationale, evidence, expiry and maximum
 scope. Positive controls must still detect an adjacent real defect. Never waive

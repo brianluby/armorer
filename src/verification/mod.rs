@@ -3,6 +3,7 @@ pub mod apple;
 pub mod bundle;
 pub mod context;
 pub mod cyclonedx;
+pub mod deployment;
 pub mod graph;
 pub mod historical;
 mod io;
