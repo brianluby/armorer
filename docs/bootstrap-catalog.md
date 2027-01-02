@@ -20,7 +20,7 @@ reformatted catalog fails authentication even if its JSON schema is valid.
 The operator must already trust the CLI source/distribution. This is trust in
 membership in that reviewed source, not Sigstore verification of the CLI or tools.
 
-The production registry has two entries. `bootstrap-v2` remains the default for
+The registry has three production entries. `bootstrap-v2` remains the default for
 new bootstrap, pinning workflows main
 `e5e9c0d31baff87e357046d81068b646a39a9f23`. `bootstrap-v3` is the reviewed successor
 selectable for upgrades, pinning the reviewed secret-scan hardening commit
@@ -29,12 +29,21 @@ Its tool catalog was read from the authenticated GitHub HTTPS API at the
 predecessor commit `772ca83e386c883c88cc3b936d69f8cb3216c91e`, compared
 byte-for-byte with its clean checkout and checked against Git blob
 `6f001a407768dcd716324624faff60a1633362f6`.
+
+`bootstrap-v4` is an explicit upgrade to the [merged unsigned builder](https://github.com/brianluby/armorer-workflows/pull/29)
+`70487e32d0fd46c48c6ca2a85a755b1c4b1d3cfb`. Both generated callers and the
+lock name this revision. Its builder calls [C1 CI](https://github.com/brianluby/armorer-workflows/pull/28)
+at `924c7ee613f14ec80aa9e0a73088ac4874087e3a`. Direct CI and nested CI can
+verify supported Rust declaration fingerprints without running project generators.
+Unverified external digests and synthetic identifiers still block. This pin adds
+no exception authority. Local catalog verification does not qualify hosted
+artifact collection, transport, or release provenance.
+
 The `bootstrap-v1` predecessor was removed from production builds before 0.1.0
 (ADR 0012); it survives only behind the `test-predecessor` feature for
 catalog-to-catalog migration tests. `pins/tools.json` is byte-identical
-at every listed commit (blob `6f001a407768dcd716324624faff60a1633362f6`), and the
-bootstrap callers rust-ci.yml / rust-build.yml are unchanged between them, so
-each successor inherits earlier hardening. Every entry authenticates the embedded tool-catalog
+at every listed commit (blob `6f001a407768dcd716324624faff60a1633362f6`). The
+caller templates and managed file set are unchanged. Every entry authenticates the embedded tool-catalog
 SHA-256 `e21e6cbd2cdd1125dbb9817116b1f46d043807b4d92128abc9dc07256dbb4b13`
 (5,970 bytes); only the workflow pin moves. The
 [source/asset receipt](../catalogs/bootstrap-tools-v1-source.json) retains all 18
@@ -45,7 +54,7 @@ The accepted workflow installer rehashes actual downloaded bytes before
 extraction/execution. No upstream download is initiated by `catalog` or rendering.
 
 Review freshness: `CATALOG_REVIEWED_ON` in `src/catalog.rs` records the UTC date the
-compiled catalog pins were last reviewed (2026-12-25; the source tool-asset receipt
+compiled catalog pins were last reviewed (2026-12-28; the source tool-asset receipt
 records 2026-10-02), and `REVIEW_WINDOW_DAYS` is 180. Once the catalog is older than
 the window, `catalog`, `check` and `bootstrap check` warn on stderr and
 `bootstrap check --release-ready` reports the `catalog-review-stale` blocker.

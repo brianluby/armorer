@@ -29,17 +29,16 @@ pub const WORKFLOW_COMMIT_V2: &str = "e5e9c0d31baff87e357046d81068b646a39a9f23";
 /// unchanged; this slice adds verified checksum-metadata classification to the fixed
 /// secret-scan gate. All catalogs authenticate the same embedded tool digest.
 pub const WORKFLOW_COMMIT_V3: &str = "14ef592c80382268778389ae49b8f5b332e5c36a";
+/// Merged builder PR #29: direct CI includes C1 and the builder calls CI at PR #28.
+pub const WORKFLOW_COMMIT_V4: &str = "70487e32d0fd46c48c6ca2a85a755b1c4b1d3cfb";
 /// Runtime contract frozen by the reviewed bootstrap catalogs and recorded in every
 /// lock they render. Patch releases keep this value, so a catalog id renders the
 /// same lock bytes across a patch line; see `crate::runtime`.
 pub const RUNTIME_VERSION: &str = "0.1.0";
 pub const TOOLS_SHA256: &str = "e21e6cbd2cdd1125dbb9817116b1f46d043807b4d92128abc9dc07256dbb4b13";
 const TOOLS: &[u8] = include_bytes!("../catalogs/bootstrap-tools-v1.json");
-/// UTC date the bootstrap-v2 catalog pins were last reviewed. Source: the catalog source
-/// receipt `catalogs/bootstrap-tools-v1-source.json` (`verified_on`), restated in
-/// `docs/bootstrap-catalog.md`; it equals the author date of the last commit that changed
-/// the catalog JSON. Update it in the same reviewed change as any catalog update.
-pub const CATALOG_REVIEWED_ON: &str = "2026-12-25";
+/// UTC review date of the compiled pins, distinct from the tool-asset receipt date.
+pub const CATALOG_REVIEWED_ON: &str = "2026-12-28";
 /// Days after `CATALOG_REVIEWED_ON` before the pins are reported stale.
 pub const REVIEW_WINDOW_DAYS: u64 = 180;
 
@@ -173,7 +172,7 @@ fn authenticate_with(
 }
 
 /// Load the test-only predecessor catalog (ADR 0012 rule 3). Not compiled into
-/// production builds; bootstrap-v2 is the only production authority.
+/// production builds; bootstrap-v2 remains the default for new repositories.
 #[cfg(feature = "test-predecessor")]
 pub fn reviewed() -> Result<AuthenticatedCatalog> {
     reviewed_for("bootstrap-v1")
@@ -189,14 +188,18 @@ pub fn reviewed_v3() -> Result<AuthenticatedCatalog> {
     reviewed_for("bootstrap-v3")
 }
 
-/// Every compiled catalog id. Production builds compile `bootstrap-v2` (default
-/// new-bootstrap authority) and `bootstrap-v3` (selectable upgrade authority); the
-/// test-only entries exist solely behind the `test-predecessor` feature.
+/// Load the bootstrap-v4 successor with independently verified Rust item fingerprints.
+pub fn reviewed_v4() -> Result<AuthenticatedCatalog> {
+    reviewed_for("bootstrap-v4")
+}
+
+/// Production builds retain v2 as the default and offer v3 and v4 for explicit upgrades.
 const COMPILED: &[&str] = &[
     #[cfg(feature = "test-predecessor")]
     "bootstrap-v1",
     "bootstrap-v2",
     "bootstrap-v3",
+    "bootstrap-v4",
     #[cfg(feature = "test-predecessor")]
     "bootstrap-test-wide",
 ];
@@ -208,6 +211,7 @@ fn registry(id: &str) -> Option<(&'static str, &'static [ManagedFile])> {
         "bootstrap-v1" => Some((WORKFLOW_COMMIT, BOOTSTRAP_FILES)),
         "bootstrap-v2" => Some((WORKFLOW_COMMIT_V2, BOOTSTRAP_FILES)),
         "bootstrap-v3" => Some((WORKFLOW_COMMIT_V3, BOOTSTRAP_FILES)),
+        "bootstrap-v4" => Some((WORKFLOW_COMMIT_V4, BOOTSTRAP_FILES)),
         #[cfg(feature = "test-predecessor")]
         "bootstrap-test-wide" => Some((WORKFLOW_COMMIT_TEST_WIDE, TEST_WIDE_FILES)),
         _ => None,
@@ -795,6 +799,20 @@ mod tests {
             "24ef3b9d3edbd850aa386cb0a98e10450b0030991a4537cb359f54d49dbbb33a",
         ),
     ];
+    const V4_GOLDENS: &[(&str, &str)] = &[
+        (
+            ".github/workflows/armorer-build.yml",
+            "913652fd3b711fd0b64ca679aa4a0231dcd5a7d9d48aa7402dd14031d6436e7d",
+        ),
+        (
+            ".github/workflows/armorer-ci.yml",
+            "33992dd1f376428acb050025c867d551f8e41d5b5b216f33dda2856a6eb646e2",
+        ),
+        (
+            "rust-toolchain.toml",
+            "24ef3b9d3edbd850aa386cb0a98e10450b0030991a4537cb359f54d49dbbb33a",
+        ),
+    ];
     const V1_GOLDENS: &[(&str, &str)] = &[
         (
             ".github/workflows/armorer-build.yml",
@@ -812,13 +830,13 @@ mod tests {
 
     /// Rendered bytes of every template file are frozen for each compiled catalog; a
     /// template edit changes every consumer's bytes and must update these on purpose.
-    /// Digests were captured from the former inline `format!` renderers.
     #[test]
     fn compiled_templates_render_for_every_catalog() {
         for (catalog, goldens) in [
             (reviewed().unwrap(), V1_GOLDENS),
             (reviewed_v2().unwrap(), V2_GOLDENS),
             (reviewed_v3().unwrap(), V3_GOLDENS),
+            (reviewed_v4().unwrap(), V4_GOLDENS),
         ] {
             let mut files = catalog.caller_workflows();
             let all = catalog
@@ -967,7 +985,7 @@ mod tests {
                 assert!(all_managed_paths().contains(path), "{id}: {path}");
             }
         }
-        assert!(reviewed_for("bootstrap-v4").is_err());
+        assert!(reviewed_for("bootstrap-unknown").is_err());
     }
 
     /// Only an optional entry whose switch is off is releasable; the result is sorted and
@@ -1203,6 +1221,7 @@ mod tests {
             reviewed().unwrap(),
             reviewed_v2().unwrap(),
             reviewed_v3().unwrap(),
+            reviewed_v4().unwrap(),
         ] {
             let files = catalog
                 .bootstrap_files(
