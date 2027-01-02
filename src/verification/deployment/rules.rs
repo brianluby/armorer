@@ -225,14 +225,17 @@ fn review(out: &mut Controls, params: &Value, profile: Option<&Profile>, consume
         "required_review_thread_resolution",
     ] {
         if !params[key].is_boolean() {
-            out.insert(
-                "review_parameters",
-                if params.get(key).is_none() {
-                    Unknown
-                } else {
-                    Error
-                },
-            );
+            // A detected error outranks a later missing field's unknown.
+            if params.get(key).is_some() || out.get("review_parameters") != Some(&Error) {
+                out.insert(
+                    "review_parameters",
+                    if params.get(key).is_none() {
+                        Unknown
+                    } else {
+                        Error
+                    },
+                );
+            }
         }
     }
 }
@@ -629,6 +632,20 @@ mod tests {
         result
     }
 
+    #[test]
+    /// A detected review-parameter error survives a later missing boolean field.
+    fn review_parameter_error_outranks_a_later_missing_field() {
+        let mut out = Controls::new();
+        let params = json!({
+            "required_approving_review_count": 2,
+            "dismiss_stale_reviews_on_push": true,
+            "require_last_push_approval": true,
+            "require_code_owner_review": true,
+            "allowed_merge_methods": []
+        });
+        review(&mut out, &params, None, false);
+        assert_eq!(out.get("review_parameters"), Some(&Error));
+    }
     #[test]
     fn complete_public_shape_is_a_comparison_not_a_permit() {
         let (profile, sets) = fixture(Role::Consumer);
