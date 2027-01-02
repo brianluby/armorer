@@ -1090,7 +1090,7 @@ fn cross_revision_upgrade_v1_to_v2_succeeds_and_unknown_or_downgrade_ids_are_rej
     install_v1_bootstrap(root.path());
     let policy = root.path().join(POLICY);
     // Unknown ids never fall back, even with an explicit downgrade flag.
-    for id in ["bootstrap-v0", "bootstrap-v4", "main", ""] {
+    for id in ["bootstrap-v0", "bootstrap-unknown", "main", ""] {
         assert!(upgrade::inspect(root.path(), &policy, id, &[], false).is_err());
         assert!(upgrade::inspect(root.path(), &policy, id, &[], true).is_err());
     }
@@ -1190,6 +1190,55 @@ fn upgrade_v2_bootstrap_to_v3_moves_only_the_workflow_pin() {
             .iter()
             .all(|c| c.decision == Decision::Unchanged)
     );
+}
+
+/// A reviewed v3 owner can move both callers and the lock together, then restore exactly.
+#[test]
+fn v3_to_v4_preserves_tool_pins_and_rolls_back_ownership() {
+    let root = fixture("library");
+    let root = root.path();
+    let policy = root.join(POLICY);
+    bootstrap(root);
+    let v3 = upgrade::inspect(root, &policy, "bootstrap-v3", &[], false).unwrap();
+    upgrade::apply(root, &v3, &v3.plan_sha256).unwrap();
+    let before = snapshot(root);
+
+    let plan = upgrade::inspect(root, &policy, "bootstrap-v4", &[], false).unwrap();
+    assert_eq!(snapshot(root), before);
+    assert_eq!(plan.source_catalog.as_ref(), Some(&v3.target_catalog));
+    assert_eq!(plan.direction, "upgrade");
+    assert_eq!(plan.target_catalog.revision, 4);
+    assert!(plan.pin_changes.is_empty());
+    upgrade::apply(root, &plan, &plan.plan_sha256).unwrap();
+    for path in [
+        "armorer.lock",
+        ".github/workflows/armorer-ci.yml",
+        ".github/workflows/armorer-build.yml",
+    ] {
+        assert_eq!(change(&plan, path).decision, Decision::Update);
+        let old = std::str::from_utf8(&before[path]).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.join(path)).unwrap(),
+            old.replace(
+                armorer::catalog::WORKFLOW_COMMIT_V3,
+                "70487e32d0fd46c48c6ca2a85a755b1c4b1d3cfb"
+            )
+        );
+    }
+    let refresh = upgrade::inspect(root, &policy, "bootstrap-v4", &[], false).unwrap();
+    assert_eq!(refresh.source_catalog.as_ref(), Some(&plan.target_catalog));
+    assert_eq!(refresh.direction, "refresh");
+    assert!(
+        refresh
+            .changes
+            .iter()
+            .all(|c| c.decision == Decision::Unchanged)
+    );
+    assert!(upgrade::inspect(root, &policy, "bootstrap-v3", &[], false).is_err());
+    assert!(upgrade::inspect_rollback(root, &plan, &plan.plan_sha256, false).is_err());
+    let reverse = upgrade::inspect_rollback(root, &plan, &plan.plan_sha256, true).unwrap();
+    upgrade::apply_rollback(root, &reverse, &reverse.plan_sha256).unwrap();
+    assert_eq!(snapshot(root), before);
 }
 
 /// Every persisted ownership format follows the patch-line rule: the running

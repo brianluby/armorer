@@ -17,12 +17,13 @@ consuming files. The examples use the installed Rust 1.95.0 toolchain.
 armorer --repository /path/to/project upgrade plan --policy /path/to/reviewed-policy.toml --catalog bootstrap-v2 > /path/outside-project/upgrade.json
 ```
 
-The catalog ID is mandatory. Two production entries are compiled: `bootstrap-v2`
+The catalog ID is mandatory. Three production entries are compiled: `bootstrap-v2`
 (revision 2, default new-bootstrap authority) pins workflows main
 `e5e9c0d31baff87e357046d81068b646a39a9f23` in repository
-`brianluby/armorer-workflows`, and `bootstrap-v3` (revision 3, reviewed upgrade
-successor) pins the secret-scan hardening commit
-`14ef592c80382268778389ae49b8f5b332e5c36a`. Both authenticate the same
+`brianluby/armorer-workflows`. `bootstrap-v3` (revision 3) pins the secret-scan
+hardening commit `14ef592c80382268778389ae49b8f5b332e5c36a`. `bootstrap-v4`
+(revision 4) pins the [C1 builder](bootstrap-catalog.md#authority-and-source-evidence)
+`70487e32d0fd46c48c6ca2a85a755b1c4b1d3cfb`. All three authenticate the same
 independently compiled tool-catalog SHA-256
 `e21e6cbd2cdd1125dbb9817116b1f46d043807b4d92128abc9dc07256dbb4b13`. The
 `bootstrap-v1` predecessor (workflow commit
@@ -37,6 +38,13 @@ workflow/catalog revisions on a real consumer remains an integration gate (#5).
 Unknown IDs, moving branches/tags, source substitution and failed catalog
 authentication never trigger import or downgrade fallback; `--allow-downgrade`
 cannot make an unknown authority trusted.
+
+To move an owned v2 or v3 project to C1, use a CLI containing `bootstrap-v4`
+and select `--catalog bootstrap-v4` in the plan command above. Older CLIs
+cannot select v4. With unchanged inputs and stock managed files, only the two
+caller pins and `armorer.lock` change, plus the ownership record on apply.
+Retain the approved plan and digest outside the repository for [exact rollback](#interrupted-migration-and-separately-reviewed-reversal).
+Restoring the previous pins also restores the previous scanner behavior.
 
 Review the complete JSON. Each managed local target (the five fixed targets, any
 [optional repository file](bootstrap-v2.md#optional-repository-files) the
