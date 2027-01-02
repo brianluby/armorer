@@ -120,7 +120,7 @@ fn response(bytes: &[u8]) -> super::Response {
     let value = io::parse::<serde_json::Value>(body).map_err(|_| State::Error)?;
     let next = relations.contains("rel=\"next\"");
     if (!relations.is_empty() && !value.is_array())
-        || (next && !value.as_array().is_some_and(|page| page.len() == 100))
+        || (next && value.as_array().is_none_or(|page| page.len() != 100))
         || (!next && relations.contains("rel=\"last\""))
     {
         return Err(State::Error);
