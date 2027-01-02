@@ -64,6 +64,10 @@ Inspect `controls`, `observed_at` (Unix seconds), public IDs and
 `profile_sha256`. Exit 0 means only that the complete observed configuration
 matched the pinned profile. Exit 2 covers gaps or limited visibility. Exit 1
 covers invalid inputs, inconsistent observations and technical errors.
+Against live GitHub.com today, exit 0 is reachable only with synthetic
+fixtures: the classic-protection endpoint requires authentication
+(unauthenticated reads report `denied`), and its real success payload carries
+fields beyond the modeled shape (`unsupported`).
 `configured` is not `enforced`. `disabled` denotes a known missing or mismatched
 control. `denied` includes HTTP 401. `unknown` includes 403, 404 and hidden
 bypass lists. `unsupported` marks unmodeled policy or platform combinations.
