@@ -51,9 +51,10 @@ pub fn select(id: &str) -> Result<Authority> {
         "bootstrap-v1" => 1,
         "bootstrap-v2" => 2,
         "bootstrap-v3" => 3,
+        "bootstrap-v4" => 4,
         // Test-only wider file set (ADR 0013); production builds cannot select it.
         #[cfg(feature = "test-predecessor")]
-        "bootstrap-test-wide" => 4,
+        "bootstrap-test-wide" => 5,
         _ => {
             return Err(Error::Transaction(
                 "unknown upgrade catalog; no moving pin or fallback is supported",
@@ -137,15 +138,22 @@ mod tests {
         assert_eq!(v3.tools_sha256, catalog::TOOLS_SHA256);
         assert_eq!(v3.workflow_repository, catalog::WORKFLOW_REPOSITORY);
         assert_eq!(v3.runtime_version, v1.runtime_version);
+        let v4 = select("bootstrap-v4").unwrap();
+        assert_eq!(v4.revision, 4);
+        assert_eq!(v4.workflow_commit, catalog::WORKFLOW_COMMIT_V4);
+        assert_eq!(v4.tools_sha256, v3.tools_sha256);
+        assert_eq!(v4.workflow_repository, v3.workflow_repository);
+        assert_eq!(v4.runtime_version, v3.runtime_version);
         let wide = select("bootstrap-test-wide").unwrap();
-        assert_eq!(wide.revision, 4);
+        assert_eq!(wide.revision, 5);
         assert_eq!(wide.workflow_commit, catalog::WORKFLOW_COMMIT_TEST_WIDE);
         for id in [
             "main",
             "v1",
             "v2",
             "bootstrap-v0",
-            "bootstrap-v4",
+            "bootstrap-unknown",
+            &v4.workflow_commit,
             catalog::WORKFLOW_COMMIT,
             catalog::WORKFLOW_COMMIT_V2,
             catalog::WORKFLOW_COMMIT_V3,
