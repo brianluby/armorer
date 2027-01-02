@@ -667,6 +667,31 @@ impl TrustedReleaseContext {
     pub fn sbom_validator(&self) -> &ByteIdentity {
         &self.expectations.native_sbom_validator
     }
+    /// Assemble a synthetic context from independently built parts for sibling
+    /// semantic tests only; production trust comes solely from `open_native_v4`.
+    #[cfg(test)]
+    pub(crate) fn synthetic(
+        expectations: ReleaseExpectations,
+        config: Config,
+        lock: Lock,
+        catalog: NativeCatalogV3,
+        runtime_source: crate::trust::Source,
+        policy: VerificationPolicy,
+        root_features: BTreeMap<String, Vec<String>>,
+    ) -> Self {
+        Self {
+            identity: ByteIdentity::from_bytes(b"synthetic context identity"),
+            expectations,
+            config,
+            lock,
+            catalog: CatalogAuthority::NativeV3 {
+                catalog: Box::new(catalog),
+                runtime_source,
+            },
+            policy,
+            root_features: Some(root_features),
+        }
+    }
 }
 
 #[cfg(test)]

@@ -706,6 +706,8 @@ impl NativeGithub {
         binary: bool,
         guard: &WriteGuard<'_>,
     ) -> Result<Vec<u8>> {
+        // Refuse a read-only client before staging any body bytes on disk.
+        require(self.writer.is_some(), "read-only-publication-client")?;
         let mut input = tempfile::NamedTempFile::new_in(self.workspace.path())?;
         input.write_all(body)?;
         self.write_input(method, endpoint, input, binary, guard)
@@ -1710,6 +1712,90 @@ mod tests {
                 other => return other,
             }
         }
+    }
+
+    #[test]
+    /// A read-only native client refuses a write before staging any body bytes on disk.
+    fn read_only_client_write_is_refused_before_staging_a_body() {
+        use std::sync::atomic::AtomicU64;
+        let (_value, frozen, _served) = fixture();
+        let policy_value = PublicationPolicy {
+            schema_version: 1,
+            context: frozen.plan.context.clone(),
+            repository_id: 5,
+            owner_id: 6,
+            release_attestation_root: ByteIdentity::from_bytes(b"test release root"),
+            default_branch: "main".into(),
+            controller_workflow: frozen.plan.inputs.run.workflow.clone(),
+            allowed_actor_ids: [1].into(),
+            allowed_publisher_ids: [1].into(),
+            allowed_approver_ids: [3].into(),
+            publish_environment: "release-publish".into(),
+            publish_environment_id: 9,
+            max_observation_age: 30,
+            expires_at: now().unwrap() + 3600,
+        };
+        let policy = TrustedPublicationPolicy {
+            identity: frozen.plan.policy.clone(),
+            policy: policy_value,
+        };
+        let approval = ApprovedPublication {
+            approval: PublicationApproval {
+                schema_version: 1,
+                kind: ApprovalKind::StageDraft,
+                plan: frozen.identity.clone(),
+                approver_id: 3,
+                approved_at: now().unwrap(),
+                expires_at: now().unwrap() + 1800,
+                release_id: None,
+                served_bytes: None,
+            },
+            identity: ByteIdentity::from_bytes(b"independent stage approval"),
+        };
+        let workspace = private_workspace("armorer-read-only-write-").unwrap();
+        let client = NativeGithub {
+            observer: Credential::Home(workspace.path().to_owned()),
+            workspace,
+            executable: PathBuf::from("never-spawned-gh"),
+            root: PathBuf::from("never-read-root"),
+            root_identity: ByteIdentity::from_bytes(b"test root identity"),
+            repository: "brianluby/armorer".into(),
+            observations: AtomicU64::new(0),
+            preflight_reads: 0,
+            writer: None,
+            repository_id: 5,
+            owner_id: 6,
+        };
+        let report = CapabilityReport {
+            observed_at: now().unwrap(),
+            repository_id: 5,
+            actor_id: Some(1),
+            triggering_actor_id: Some(1),
+            gates: REQUIRED_GATES
+                .iter()
+                .map(|name| ((*name).into(), GateState::Enforced))
+                .collect(),
+            evidence: BTreeMap::new(),
+            limitations: vec![],
+        };
+        let guard = WriteGuard {
+            release: &frozen,
+            policy: &policy,
+            context: None,
+            approval: &approval,
+            report,
+        };
+        assert!(matches!(
+            client.write(
+                "POST",
+                "repos/brianluby/armorer/releases".into(),
+                b"{}",
+                false,
+                &guard
+            ),
+            Err(Error::Invalid(code)) if code == "read-only-publication-client"
+        ));
+        assert_eq!(fs::read_dir(client.workspace.path()).unwrap().count(), 0);
     }
 
     #[test]
